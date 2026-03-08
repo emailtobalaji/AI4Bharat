@@ -1,0 +1,46 @@
+{
+  "scheme_id": "PENSION-001",
+  "name": "IGNOAPS",
+  "full_name": "Indira Gandhi National Old Age Pension Scheme",
+  "name_hi": "इंदिरा गांधी राष्ट्रीय वृद्धावस्था पेंशन योजना",
+  "category": "pension",
+  "ministry": "Ministry of Rural Development",
+  "level": "central",
+  "benefit": {
+    "type": "pension",
+    "amount_60_79": 200,
+    "amount_80_plus": 500,
+    "frequency": "monthly",
+    "description": "Rs 200/month (age 60-79), Rs 500/month (age 80+)"
+  },
+  "eligibility": {
+    "hard_rules": [
+      {"field": "household.ration_card_type", "operator": "in", "value": ["BPL", "Antyodaya"]},
+      {"field": "member.age", "operator": ">=", "value": 60}
+    ],
+    "soft_rules": [
+      {"field": "member.documents_held", "contains": "aadhaar", "weight": 1.0}
+    ],
+    "exclusions": [
+      "receiving_other_pension"
+    ]
+  },
+  "eligibility_code": "def check(member, household):\n    is_bpl = household['ration_card_type'] in ['BPL', 'Antyodaya']\n    is_senior = member['age'] >= 60\n    has_aadhaar = 'aadhaar' in member.get('documents_held', [])\n    return is_bpl and is_senior and has_aadhaar",
+  "documents_required": [
+    {"doc_type": "aadhaar", "mandatory": true, "description": "Aadhaar Card"},
+    {"doc_type": "age_proof", "mandatory": true, "description": "Age proof (Birth certificate/Voter ID)"},
+    {"doc_type": "ration_card", "mandatory": true, "description": "BPL Ration Card"},
+    {"doc_type": "bank_account", "mandatory": true, "description": "Bank account for DBT"}
+  ],
+  "application": {
+    "portal": "https://nsap.nic.in",
+    "offline_office": "Gram Panchayat / Block Office / District Social Welfare Office",
+    "process": "Apply through Gram Panchayat or online portal",
+    "deadline": null
+  },
+  "stacks_with": ["HEALTH-001", "WOMEN-001"],
+  "conflicts_with": ["PENSION-002", "AGRI-005"],
+  "prerequisites": [],
+  "source_url": "https://www.myscheme.gov.in/schemes/ignoaps",
+  "last_updated": "2026-02-26"
+}

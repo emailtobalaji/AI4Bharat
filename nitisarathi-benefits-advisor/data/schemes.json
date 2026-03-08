@@ -1,0 +1,687 @@
+{
+  "version": "2.0",
+  "last_updated": "2026-03-01",
+  "schemes": [
+    {
+      "scheme_id": "PM_KISAN",
+      "name": "PM-KISAN",
+      "name_hi": "प्रधानमंत्री किसान सम्मान निधि",
+      "full_name": "Pradhan Mantri Kisan Samman Nidhi",
+      "state": "ALL",
+      "category": "agriculture",
+      "ministry": "Ministry of Agriculture and Farmers Welfare",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].occupation",
+          "operator": "in",
+          "value": ["farmer", "agricultural_laborer", "agriculture"],
+          "scope": "any_member"
+        },
+        {
+          "field": "household.land_acres",
+          "operator": ">",
+          "value": 0
+        },
+        {
+          "field": "household.total_annual_income",
+          "operator": "<",
+          "value": 250000
+        }
+      ],
+
+      "benefit_amount": 6000,
+      "benefit_type": "RECURRING",
+      "benefit_frequency": "YEARLY",
+      "benefit_description": "Rs 6,000 per year in 3 installments of Rs 2,000 each",
+
+      "required_documents": ["Aadhaar Card", "Land Records (Khasra/Khatauni)", "Bank Account"],
+
+      "blocking_schemes": [],
+      "exclusive_category": null,
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://pmkisan.gov.in",
+        "offline_office": "CSC Center / Gram Panchayat / Agriculture Office"
+      }
+    },
+    {
+      "scheme_id": "KCC",
+      "name": "Kisan Credit Card",
+      "name_hi": "किसान क्रेडिट कार्ड",
+      "state": "ALL",
+      "category": "agriculture",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].occupation",
+          "operator": "in",
+          "value": ["farmer", "agricultural_laborer"],
+          "scope": "any_member"
+        },
+        {
+          "field": "household.land_acres",
+          "operator": ">",
+          "value": 0
+        }
+      ],
+
+      "benefit_amount": 300000,
+      "benefit_type": "CREDIT",
+      "benefit_frequency": "YEARLY",
+      "benefit_description": "Credit up to Rs 3 lakh at 4% interest",
+
+      "required_documents": ["Aadhaar Card", "Land Records", "Bank Account", "Passport Photo"],
+
+      "blocking_schemes": [],
+      "exclusive_category": null,
+      "max_combined_benefit": null,
+      "priority_rank": 2,
+
+      "application": {
+        "portal": "https://pmkisan.gov.in/KCC",
+        "offline_office": "Nearest Bank Branch"
+      }
+    },
+    {
+      "scheme_id": "PMFBY",
+      "name": "PM Fasal Bima Yojana",
+      "name_hi": "प्रधानमंत्री फसल बीमा योजना",
+      "state": "ALL",
+      "category": "agriculture",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].occupation",
+          "operator": "in",
+          "value": ["farmer", "agricultural_laborer"],
+          "scope": "any_member"
+        },
+        {
+          "field": "household.land_acres",
+          "operator": ">",
+          "value": 0
+        }
+      ],
+
+      "benefit_amount": 0,
+      "benefit_type": "INSURANCE",
+      "benefit_frequency": "SEASONAL",
+      "benefit_description": "Crop insurance at subsidized premium",
+
+      "required_documents": ["Aadhaar Card", "Land Records", "Bank Account", "Sowing Certificate"],
+
+      "blocking_schemes": [],
+      "exclusive_category": null,
+      "max_combined_benefit": null,
+      "priority_rank": 3,
+
+      "application": {
+        "portal": "https://pmfby.gov.in",
+        "offline_office": "Nearest Bank / Agriculture Office"
+      }
+    },
+    {
+      "scheme_id": "PMJAY",
+      "name": "Ayushman Bharat PM-JAY",
+      "name_hi": "आयुष्मान भारत पीएम-जय",
+      "state": "ALL",
+      "category": "health",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "household.ration_card_type",
+          "operator": "in",
+          "value": ["BPL", "Antyodaya"]
+        }
+      ],
+
+      "benefit_amount": 500000,
+      "benefit_type": "INSURANCE",
+      "benefit_frequency": "YEARLY",
+      "benefit_description": "Health coverage up to Rs 5 lakh per family per year",
+
+      "required_documents": ["Aadhaar Card", "Ration Card", "Family Photo"],
+
+      "blocking_schemes": [],
+      "exclusive_category": "HEALTH_INSURANCE",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://pmjay.gov.in",
+        "offline_office": "CSC Center / Ayushman Mitra"
+      }
+    },
+    {
+      "scheme_id": "JSY",
+      "name": "Janani Suraksha Yojana",
+      "name_hi": "जननी सुरक्षा योजना",
+      "state": "ALL",
+      "category": "health",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].is_pregnant",
+          "operator": "==",
+          "value": true,
+          "scope": "any_member"
+        },
+        {
+          "field": "family_members[].gender",
+          "operator": "==",
+          "value": "female",
+          "scope": "any_member"
+        },
+        {
+          "field": "household.ration_card_type",
+          "operator": "in",
+          "value": ["BPL", "Antyodaya"]
+        }
+      ],
+
+      "benefit_amount": 1400,
+      "benefit_type": "ONE_TIME",
+      "benefit_frequency": null,
+      "benefit_description": "Rs 1400 for institutional delivery (rural)",
+
+      "required_documents": ["Aadhaar Card", "Ration Card", "MCH Card", "Bank Account"],
+
+      "blocking_schemes": [],
+      "exclusive_category": null,
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": null,
+        "offline_office": "PHC / CHC / District Hospital"
+      }
+    },
+    {
+      "scheme_id": "PMMVY",
+      "name": "PM Matru Vandana Yojana",
+      "name_hi": "प्रधानमंत्री मातृ वंदना योजना",
+      "state": "ALL",
+      "category": "health",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].is_pregnant",
+          "operator": "==",
+          "value": true,
+          "scope": "any_member"
+        },
+        {
+          "field": "family_members[].gender",
+          "operator": "==",
+          "value": "female",
+          "scope": "any_member"
+        }
+      ],
+
+      "benefit_amount": 5000,
+      "benefit_type": "ONE_TIME",
+      "benefit_frequency": null,
+      "benefit_description": "Rs 5000 in 3 installments for first live birth",
+
+      "required_documents": ["Aadhaar Card", "MCH Card", "Bank Account", "Marriage Certificate"],
+
+      "blocking_schemes": [],
+      "exclusive_category": null,
+      "max_combined_benefit": null,
+      "priority_rank": 2,
+
+      "application": {
+        "portal": "https://pmmvy.wcd.gov.in",
+        "offline_office": "Anganwadi Center / PHC"
+      }
+    },
+    {
+      "scheme_id": "IGNOAPS",
+      "name": "IGNOAPS",
+      "name_hi": "इंदिरा गांधी राष्ट्रीय वृद्धावस्था पेंशन योजना",
+      "full_name": "Indira Gandhi National Old Age Pension Scheme",
+      "state": "ALL",
+      "category": "pension",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].age",
+          "operator": ">=",
+          "value": 60,
+          "scope": "any_member"
+        },
+        {
+          "field": "household.ration_card_type",
+          "operator": "in",
+          "value": ["BPL", "Antyodaya"]
+        }
+      ],
+
+      "benefit_amount": 200,
+      "benefit_type": "RECURRING",
+      "benefit_frequency": "MONTHLY",
+      "benefit_description": "Rs 200/month for 60-79 years, Rs 500/month for 80+ years",
+
+      "required_documents": ["Aadhaar Card", "Age Proof", "BPL Card", "Bank Account"],
+
+      "blocking_schemes": ["STATE_OLD_AGE_PENSION"],
+      "exclusive_category": "OLD_AGE_PENSION",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://nsap.nic.in",
+        "offline_office": "Gram Panchayat / Block Office"
+      }
+    },
+    {
+      "scheme_id": "IGNWPS",
+      "name": "IGNWPS",
+      "name_hi": "इंदिरा गांधी राष्ट्रीय विधवा पेंशन योजना",
+      "full_name": "Indira Gandhi National Widow Pension Scheme",
+      "state": "ALL",
+      "category": "pension",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].is_widow",
+          "operator": "==",
+          "value": true,
+          "scope": "any_member"
+        },
+        {
+          "field": "family_members[].gender",
+          "operator": "==",
+          "value": "female",
+          "scope": "any_member"
+        },
+        {
+          "field": "family_members[].age",
+          "operator": ">=",
+          "value": 40,
+          "scope": "any_member"
+        },
+        {
+          "field": "household.ration_card_type",
+          "operator": "in",
+          "value": ["BPL", "Antyodaya"]
+        }
+      ],
+
+      "benefit_amount": 300,
+      "benefit_type": "RECURRING",
+      "benefit_frequency": "MONTHLY",
+      "benefit_description": "Rs 300 per month for BPL widows aged 40-79",
+
+      "required_documents": ["Aadhaar Card", "Death Certificate of Husband", "BPL Card", "Bank Account"],
+
+      "blocking_schemes": ["STATE_WIDOW_PENSION"],
+      "exclusive_category": "WIDOW_PENSION",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://nsap.nic.in",
+        "offline_office": "Gram Panchayat / Block Office"
+      }
+    },
+    {
+      "scheme_id": "IGNDPS",
+      "name": "IGNDPS",
+      "name_hi": "इंदिरा गांधी राष्ट्रीय विकलांगता पेंशन योजना",
+      "full_name": "Indira Gandhi National Disability Pension Scheme",
+      "state": "ALL",
+      "category": "pension",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].has_disability",
+          "operator": "==",
+          "value": true,
+          "scope": "any_member"
+        },
+        {
+          "field": "family_members[].disability_percentage",
+          "operator": ">=",
+          "value": 80,
+          "scope": "any_member"
+        },
+        {
+          "field": "family_members[].age",
+          "operator": ">=",
+          "value": 18,
+          "scope": "any_member"
+        },
+        {
+          "field": "household.ration_card_type",
+          "operator": "in",
+          "value": ["BPL", "Antyodaya"]
+        }
+      ],
+
+      "benefit_amount": 300,
+      "benefit_type": "RECURRING",
+      "benefit_frequency": "MONTHLY",
+      "benefit_description": "Rs 300 per month for BPL persons with 80%+ disability",
+
+      "required_documents": ["Aadhaar Card", "Disability Certificate", "BPL Card", "Bank Account"],
+
+      "blocking_schemes": [],
+      "exclusive_category": "DISABILITY_PENSION",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://nsap.nic.in",
+        "offline_office": "Gram Panchayat / Block Office"
+      }
+    },
+    {
+      "scheme_id": "SC_SCHOLARSHIP",
+      "name": "Post-Matric Scholarship for SC",
+      "name_hi": "अनुसूचित जाति के लिए पोस्ट मैट्रिक छात्रवृत्ति",
+      "state": "ALL",
+      "category": "education",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "household.caste_category",
+          "operator": "==",
+          "value": "SC"
+        },
+        {
+          "field": "family_members[].is_student",
+          "operator": "==",
+          "value": true,
+          "scope": "any_member"
+        },
+        {
+          "field": "household.total_annual_income",
+          "operator": "<=",
+          "value": 250000
+        }
+      ],
+
+      "benefit_amount": 15000,
+      "benefit_type": "RECURRING",
+      "benefit_frequency": "YEARLY",
+      "benefit_description": "Scholarship for SC students studying post-matric",
+
+      "required_documents": ["Aadhaar Card", "Caste Certificate", "Income Certificate", "Previous Year Marksheet", "Admission Letter"],
+
+      "blocking_schemes": [],
+      "exclusive_category": "SC_SCHOLARSHIP",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://scholarships.gov.in",
+        "offline_office": "District Social Welfare Office"
+      }
+    },
+    {
+      "scheme_id": "ST_SCHOLARSHIP",
+      "name": "Post-Matric Scholarship for ST",
+      "name_hi": "अनुसूचित जनजाति के लिए पोस्ट मैट्रिक छात्रवृत्ति",
+      "state": "ALL",
+      "category": "education",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "household.caste_category",
+          "operator": "==",
+          "value": "ST"
+        },
+        {
+          "field": "family_members[].is_student",
+          "operator": "==",
+          "value": true,
+          "scope": "any_member"
+        },
+        {
+          "field": "household.total_annual_income",
+          "operator": "<=",
+          "value": 250000
+        }
+      ],
+
+      "benefit_amount": 15000,
+      "benefit_type": "RECURRING",
+      "benefit_frequency": "YEARLY",
+      "benefit_description": "Scholarship for ST students studying post-matric",
+
+      "required_documents": ["Aadhaar Card", "Tribe Certificate", "Income Certificate", "Previous Year Marksheet", "Admission Letter"],
+
+      "blocking_schemes": [],
+      "exclusive_category": "ST_SCHOLARSHIP",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://scholarships.gov.in",
+        "offline_office": "District Tribal Welfare Office"
+      }
+    },
+    {
+      "scheme_id": "UJJWALA",
+      "name": "PM Ujjwala Yojana",
+      "name_hi": "प्रधानमंत्री उज्ज्वला योजना",
+      "state": "ALL",
+      "category": "women",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "family_members[].gender",
+          "operator": "==",
+          "value": "female",
+          "scope": "any_member"
+        },
+        {
+          "field": "family_members[].age",
+          "operator": ">=",
+          "value": 18,
+          "scope": "any_member"
+        },
+        {
+          "field": "household.ration_card_type",
+          "operator": "in",
+          "value": ["BPL", "Antyodaya"]
+        }
+      ],
+
+      "benefit_amount": 1600,
+      "benefit_type": "ONE_TIME",
+      "benefit_frequency": null,
+      "benefit_description": "Free LPG connection with Rs 1600 subsidy for first refill",
+
+      "required_documents": ["Aadhaar Card", "BPL Card", "Bank Account", "Passport Photo"],
+
+      "blocking_schemes": [],
+      "exclusive_category": "LPG_CONNECTION",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://pmuy.gov.in",
+        "offline_office": "Nearest LPG Distributor"
+      }
+    },
+    {
+      "scheme_id": "PMAY_G",
+      "name": "PMAY-Gramin",
+      "name_hi": "प्रधानमंत्री आवास योजना - ग्रामीण",
+      "full_name": "Pradhan Mantri Awas Yojana - Gramin",
+      "state": "ALL",
+      "category": "housing",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "location.is_rural",
+          "operator": "==",
+          "value": true
+        },
+        {
+          "field": "household.housing_type",
+          "operator": "in",
+          "value": ["kuccha", "semi_pucca"]
+        },
+        {
+          "field": "household.ration_card_type",
+          "operator": "in",
+          "value": ["BPL", "Antyodaya"]
+        }
+      ],
+
+      "benefit_amount": 120000,
+      "benefit_type": "ONE_TIME",
+      "benefit_frequency": null,
+      "benefit_description": "Rs 1.20 lakh for house construction in plain areas",
+
+      "required_documents": ["Aadhaar Card", "BPL Card", "Land Documents", "Bank Account", "Passport Photo"],
+
+      "blocking_schemes": ["PMAY_U"],
+      "exclusive_category": "HOUSING_ASSISTANCE",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://pmayg.nic.in",
+        "offline_office": "Gram Panchayat / Block Office"
+      }
+    },
+    {
+      "scheme_id": "PMAY_U",
+      "name": "PMAY-Urban",
+      "name_hi": "प्रधानमंत्री आवास योजना - शहरी",
+      "full_name": "Pradhan Mantri Awas Yojana - Urban",
+      "state": "ALL",
+      "category": "housing",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "field": "location.is_rural",
+          "operator": "==",
+          "value": false
+        },
+        {
+          "field": "household.housing_type",
+          "operator": "in",
+          "value": ["kuccha", "semi_pucca"]
+        },
+        {
+          "field": "household.total_annual_income",
+          "operator": "<=",
+          "value": 300000
+        }
+      ],
+
+      "benefit_amount": 250000,
+      "benefit_type": "ONE_TIME",
+      "benefit_frequency": null,
+      "benefit_description": "Subsidy of Rs 2.50 lakh for EWS housing",
+
+      "required_documents": ["Aadhaar Card", "Income Certificate", "Land/Property Documents", "Bank Account"],
+
+      "blocking_schemes": ["PMAY_G"],
+      "exclusive_category": "HOUSING_ASSISTANCE",
+      "max_combined_benefit": null,
+      "priority_rank": 1,
+
+      "application": {
+        "portal": "https://pmaymis.gov.in",
+        "offline_office": "Municipal Corporation / Urban Local Body"
+      }
+    },
+    {
+      "scheme_id": "SUKANYA_SAMRIDDHI",
+      "name": "Sukanya Samriddhi Yojana",
+      "name_hi": "सुकन्या समृद्धि योजना",
+      "state": "ALL",
+      "category": "women",
+      "level": "CENTRAL",
+      "version": "1.0",
+      "effective_date": "2024-01-01",
+
+      "eligibility_conditions": [
+        {
+          "all": [
+            {
+              "field": "family_members[].gender",
+              "operator": "==",
+              "value": "female",
+              "scope": "any_member"
+            },
+            {
+              "field": "family_members[].age",
+              "operator": "<=",
+              "value": 10,
+              "scope": "any_member"
+            }
+          ]
+        }
+      ],
+
+      "benefit_amount": 0,
+      "benefit_type": "SAVINGS",
+      "benefit_frequency": "YEARLY",
+      "benefit_description": "High interest savings account for girl child (8.2% interest)",
+
+      "required_documents": ["Birth Certificate of Girl Child", "Aadhaar of Parent", "Aadhaar of Child", "Passport Photo"],
+
+      "blocking_schemes": [],
+      "exclusive_category": null,
+      "max_combined_benefit": null,
+      "priority_rank": 2,
+
+      "application": {
+        "portal": null,
+        "offline_office": "Post Office / Any Bank Branch"
+      }
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "scheme_id": "EDU-001",
+  "name": "SC Post-Matric Scholarship",
+  "full_name": "Post-Matric Scholarship for SC Students",
+  "name_hi": "अनुसूचित जाति छात्रों के लिए मैट्रिकोत्तर छात्रवृत्ति",
+  "category": "education",
+  "ministry": "Ministry of Social Justice and Empowerment",
+  "level": "central",
+  "benefit": {
+    "type": "scholarship",
+    "amount_min": 5000,
+    "amount_max": 60000,
+    "frequency": "yearly",
+    "description": "Up to Rs 60,000 per year depending on course level"
+  },
+  "eligibility": {
+    "hard_rules": [
+      {"field": "household.caste_category", "operator": "==", "value": "SC"},
+      {"field": "member.occupation", "operator": "==", "value": "student"},
+      {"field": "member.education", "operator": "in", "value": ["higher_secondary", "graduate", "postgraduate"]},
+      {"field": "household.total_annual_income", "operator": "<", "value": 250000}
+    ],
+    "soft_rules": [
+      {"field": "member.documents_held", "contains": "caste_certificate", "weight": 1.0},
+      {"field": "member.documents_held", "contains": "income_certificate", "weight": 1.0}
+    ],
+    "exclusions": []
+  },
+  "eligibility_code": "def check(member, household):\n    is_sc = household['caste_category'] == 'SC'\n    is_student = member['occupation'] == 'student'\n    education_valid = member['education'] in ['higher_secondary', 'graduate', 'postgraduate']\n    income_valid = household['total_annual_income'] < 250000\n    has_caste_cert = 'caste_certificate' in member.get('documents_held', [])\n    return is_sc and is_student and education_valid and income_valid",
+  "documents_required": [
+    {"doc_type": "aadhaar", "mandatory": true, "description": "Aadhaar Card"},
+    {"doc_type": "caste_certificate", "mandatory": true, "description": "SC Caste Certificate"},
+    {"doc_type": "income_certificate", "mandatory": true, "description": "Family Income Certificate"},
+    {"doc_type": "marksheet", "mandatory": true, "description": "Previous year marksheet"},
+    {"doc_type": "bank_account", "mandatory": true, "description": "Bank account in student's name"},
+    {"doc_type": "admission_letter", "mandatory": true, "description": "Current year admission letter"}
+  ],
+  "application": {
+    "portal": "https://scholarships.gov.in",
+    "offline_office": "District Social Welfare Office",
+    "process": "Apply online through National Scholarship Portal",
+    "deadline": "October-November (varies by state)"
+  },
+  "stacks_with": ["HEALTH-001"],
+  "conflicts_with": ["EDU-002", "EDU-003"],
+  "prerequisites": [],
+  "source_url": "https://www.myscheme.gov.in/schemes/pms-sc",
+  "last_updated": "2026-02-26"
+}

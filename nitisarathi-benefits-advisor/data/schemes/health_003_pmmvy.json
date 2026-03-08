@@ -1,0 +1,45 @@
+{
+  "scheme_id": "HEALTH-003",
+  "name": "PMMVY",
+  "full_name": "Pradhan Mantri Matru Vandana Yojana",
+  "name_hi": "प्रधानमंत्री मातृ वंदना योजना",
+  "category": "health",
+  "ministry": "Ministry of Women and Child Development",
+  "level": "central",
+  "benefit": {
+    "type": "one_time_cash",
+    "amount_first_child": 5000,
+    "amount_second_girl": 6000,
+    "frequency": "one_time",
+    "description": "Rs 5,000 for first child, Rs 6,000 for second child if girl"
+  },
+  "eligibility": {
+    "hard_rules": [
+      {"field": "member.gender", "operator": "==", "value": "female"},
+      {"field": "member.is_pregnant", "operator": "==", "value": true},
+      {"field": "member.age", "operator": ">=", "value": 19}
+    ],
+    "soft_rules": [],
+    "exclusions": [
+      "government_employee",
+      "already_received_maternity_benefit"
+    ]
+  },
+  "eligibility_code": "def check(member, household):\n    is_woman = member['gender'] == 'female'\n    is_pregnant = member.get('is_pregnant', False)\n    age_valid = member['age'] >= 19\n    has_aadhaar = 'aadhaar' in member.get('documents_held', [])\n    return is_woman and is_pregnant and age_valid and has_aadhaar",
+  "documents_required": [
+    {"doc_type": "aadhaar", "mandatory": true, "description": "Aadhaar Card"},
+    {"doc_type": "bank_account", "mandatory": true, "description": "Bank/Post Office account"},
+    {"doc_type": "mcp_card", "mandatory": true, "description": "Mother and Child Protection (MCP) Card"}
+  ],
+  "application": {
+    "portal": "https://pmmvy.wcd.gov.in",
+    "offline_office": "Anganwadi Center / Health Facility",
+    "process": "Register through Anganwadi worker or health facility",
+    "deadline": null
+  },
+  "stacks_with": ["HEALTH-001", "HEALTH-002"],
+  "conflicts_with": [],
+  "prerequisites": [],
+  "source_url": "https://www.myscheme.gov.in/schemes/pmmvy",
+  "last_updated": "2026-02-26"
+}

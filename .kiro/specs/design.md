@@ -6,11 +6,13 @@ NitiSarathi is a multi-agent AI system built on Amazon Bedrock that helps rural 
 
 ### Key Design Principles
 
-1. **Deterministic Eligibility**: Use code-based rule execution for verifiable scheme matching, with LLM reasoning only for ambiguous cases
-2. **Family-Centric Optimization**: Evaluate eligibility across all family members and optimize applicant assignment to maximize total benefits
-3. **Conversational Accessibility**: Support voice and text input in Hindi, Marathi, and English to serve low-literacy rural users
-4. **Serverless Scalability**: Use AWS Lambda and managed services to handle variable load across 5.3L+ CSC centers
-5. **Explainable Decisions**: Maintain audit trails for all eligibility determinations and agent decisions
+1. **Contract-Driven Orchestration**: Every agent returns `{status, data, required_fields}` enabling deterministic flow control
+2. **Deterministic Eligibility**: Use code-based rule execution for verifiable scheme matching, with LLM reasoning only for explanation
+3. **Dynamic Flowback**: MISSING_INFO status loops back to Intake agent for additional data collection
+4. **Family-Centric Optimization**: Evaluate eligibility across all family members and optimize applicant assignment to maximize total benefits
+5. **Conversational Accessibility**: Support voice and text input in Hindi, Marathi, and English to serve low-literacy rural users
+6. **Serverless Scalability**: Use AWS Lambda and managed services to handle variable load across 5.3L+ CSC centers
+7. **Explainable Decisions**: Maintain audit trails for all eligibility determinations and agent decisions
 
 ### System Context
 
@@ -83,9 +85,54 @@ graph TB
 ```
 
 
-### Agent Orchestration Flow
+### Contract-Driven Agent Orchestration (v2)
 
-The Supervisor Agent orchestrates a sequential pipeline:
+The system uses a **contract-driven orchestration** pattern where every agent returns a standardized response contract:
+
+```python
+@dataclass
+class AgentResponse:
+    status: AgentStatus  # SUCCESS | MISSING_INFO | ERROR | RETRY
+    data: Dict[str, Any]
+    required_fields: List[str]  # Fields needed to proceed
+    reason: Optional[str]
+```
+
+**Orchestrator Loop:**
+```
+while session.stage != COMPLETE:
+    INTAKE → SCHEME_RETRIEVAL → ELIGIBILITY → STACKING → DOCUMENT → EXPLANATION
+
+    if result.status == MISSING_INFO:
+        session.stage = INTAKE  # Loop back for more data
+        return question for required_fields
+    elif result.status == SUCCESS:
+        session.stage = NEXT_STAGE
+```
+
+**Stage Transitions:**
+| Stage | Next Stage | Progress |
+|-------|------------|----------|
+| INTAKE | SCHEME_RETRIEVAL | 20% |
+| SCHEME_RETRIEVAL | ELIGIBILITY | 35% |
+| ELIGIBILITY | STACKING | 50% |
+| STACKING | DOCUMENT | 65% |
+| DOCUMENT | EXPLANATION | 80% |
+| EXPLANATION | COMPLETE | 100% |
+
+**6 Agents:**
+1. **Intake Agent** - Conversational data collection, profile extraction (LLM)
+2. **Scheme Retrieval Agent** - Pre-filter by state/category (NO LLM)
+3. **Eligibility Agent** - Deterministic rule evaluation (Code + LLM reasoning)
+4. **Stacking Agent** - Conflict resolution, benefit calculation (NO LLM)
+5. **Document Agent** - Document consolidation + guidance (Code + LLM)
+6. **Explanation Agent** - Summary generation, roadmap (LLM)
+
+Each agent stores intermediate results in DynamoDB with a session ID. The orchestrator handles MISSING_INFO flowback and asked_fields tracking to prevent infinite loops.
+
+### Legacy Agent Orchestration Flow
+
+The original Supervisor Agent orchestrates a sequential pipeline:
 
 1. **Intake Phase**: Collect family data via conversation → Build Family Graph JSON
 2. **Logic Phase**: Load scheme rules → Execute eligibility checks → Identify matches and near-misses
@@ -101,7 +148,8 @@ Each agent stores intermediate results in DynamoDB with a session ID. The Superv
 |-----------|-------------|---------|
 | Agent Runtime | AWS Lambda | Serverless compute for all 6 agents |
 | Agent Framework | Amazon Bedrock Agents | Multi-agent orchestration and communication |
-| LLM Reasoning | Amazon Bedrock (Claude 3) | Conversational AI, ambiguous eligibility, optimization |
+| LLM Reasoning | Amazon Bedrock (GPT OSS 120B) | Conversational AI, profile extraction, eligibility reasoning |
+| LLM Model ID | `openai.gpt-oss-120b-1:0` | Via Bedrock Converse API |
 | Scheme Knowledge | Bedrock Knowledge Base | RAG over scheme rules and FAQs |
 | Vector Search | OpenSearch Serverless | Semantic search over scheme data |
 | Scheme Storage | Amazon S3 | Scheme rules (JSON), stacking map, document registry |
@@ -111,7 +159,7 @@ Each agent stores intermediate results in DynamoDB with a session ID. The Superv
 | Voice Input (Fallback) | Amazon Transcribe | English ASR, fallback for Bhashini |
 | Voice Output | Amazon Polly | Text-to-speech in Hindi/Marathi/English |
 | FAQ System | Amazon Q | Fallback for scheme questions |
-| Frontend | Streamlit | Chat UI and results dashboard |
+| Frontend | React.js + Vite + TailwindCSS | Chat UI and results dashboard |
 | Logging | CloudWatch Logs | Audit trails and debugging |
 
 ## Components and Interfaces
@@ -1378,7 +1426,7 @@ The system uses a serverless architecture deployed across multiple AWS services 
 
 ### DynamoDB Configuration
 
-**Table Name:** `nitisarathi-sessions`
+**Table 1: `nitisarathi-sessions`**
 
 **Attributes:**
 - `session_id` (String, Partition Key)
@@ -1402,6 +1450,29 @@ The system uses a serverless architecture deployed across multiple AWS services 
 
 **Encryption:**
 - Encryption at rest: Enabled (AWS managed key)
+
+**Table 2: `nitisarathi-schemes`**
+
+**Purpose:** Fast access to scheme data for UI display and eligibility checks.
+
+**Attributes:**
+- `scheme_id` (String, Partition Key)
+- All scheme fields from JSON (name, category, eligibility, benefits, etc.)
+
+**Capacity:**
+- Billing Mode: On-Demand (PAY_PER_REQUEST)
+
+**Operations (via `utils/scheme_db.py`):**
+- `save_scheme_to_db()`: Save/update scheme
+- `get_scheme()`: Fast lookup by ID
+- `list_schemes()`: List all with optional category filter
+- `sync_s3_to_dynamodb()`: Sync from S3 to DynamoDB
+- `create_schemes_table()`: Create table if not exists
+
+**Sync Strategy:**
+- Primary source: S3 JSON files
+- Sync to DynamoDB for fast queries
+- Can scrape and enrich from myscheme.gov.in using `utils/scheme_scraper.py`
 
 ### S3 Bucket Configuration
 
@@ -1606,9 +1677,11 @@ The system uses a serverless architecture deployed across multiple AWS services 
 - Supervisor Agent: < 30 seconds for full pipeline orchestration
 
 **Voice Processing:**
+- Audio format conversion: WebM/OGG to WAV (browser audio to Transcribe format)
 - Bhashini ASR: < 2 seconds for 10-second audio clip
 - Amazon Transcribe (fallback): < 3 seconds for 10-second audio clip
 - Amazon Polly TTS: < 1 second for 100-word response
+- Supported input formats: WebM, OGG, MP3, WAV, M4A (auto-detected)
 
 ### Throughput Expectations
 
@@ -2087,26 +2160,26 @@ The system uses a serverless architecture deployed across multiple AWS services 
 
 ## Frontend Specifications
 
-### Streamlit Application Architecture
+### React Application Architecture
 
 **Deployment:**
-- Hosted on AWS ECS Fargate (containerized)
-- Auto-scaling: 2-10 tasks based on CPU utilization
-- Load balancer: Application Load Balancer (ALB)
-- Domain: `https://app.nitisarathi.gov.in`
+- Hosted on AWS S3 + CloudFront (static SPA)
+- CloudFront distribution for global CDN
+- Domain: Via CloudFront URL or custom domain
 - SSL/TLS: AWS Certificate Manager
 
 **Technology Stack:**
-- Framework: Streamlit 1.30+
-- Language: Python 3.11
-- HTTP Client: `requests` library for API calls
-- Audio Recording: `streamlit-webrtc` for browser microphone access
-- PDF Viewer: `streamlit-pdf-viewer` for inline PDF display
+- Framework: React 18 + Vite
+- Styling: TailwindCSS with custom theme
+- Language: JavaScript/JSX
+- HTTP Client: Axios for API calls
+- Audio Recording: Browser MediaRecorder API
+- Build: Vite with production optimization
 
 **State Management:**
-- Session state stored in Streamlit session_state
-- API session ID stored in browser localStorage
-- Conversation history maintained in session_state
+- React useState/useContext for component state
+- API session ID stored in localStorage
+- Conversation history maintained in React state
 
 ### UI Components
 

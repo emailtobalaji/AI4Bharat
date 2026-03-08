@@ -1,0 +1,445 @@
+"""
+Eligibility Agent - Evaluates scheme eligibility for family profiles.
+
+Combines deterministic rule evaluation with LLM reasoning for human-readable explanations.
+Part of the NitiSarathi multi-agent pipeline.
+"""
+
+import logging
+from collections import Counter
+from typing import Any, Dict, List, Optional
+
+from agents.contracts import AgentResponse, AgentStatus
+from agents.eligibility_engine import (
+    SchemeEvaluationResult,
+    evaluate_scheme_eligibility,
+)
+from agents.prompts.eligibility import (
+    ELIGIBILITY_SYSTEM_PROMPT,
+    build_eligibility_reasoning_prompt,
+)
+from utils.bedrock_client import invoke_with_json_output
+
+logger = logging.getLogger(__name__)
+
+
+class EligibilityAgent:
+    """
+    Evaluates candidate schemes against user profiles.
+
+    Uses deterministic rule evaluation for eligibility checks,
+    then LLM for human-readable reasoning on eligible schemes.
+    """
+
+    def __init__(self, max_retries: int = 1):
+        """
+        Initialize EligibilityAgent.
+
+        Args:
+            max_retries: Number of LLM retries on failure (default: 1)
+        """
+        self.max_retries = max_retries
+
+    def process(
+        self,
+        profile: Dict[str, Any],
+        candidate_schemes: List[Dict[str, Any]],
+        language: str = "en",
+        requested_category: Optional[str] = None
+    ) -> AgentResponse:
+        """
+        Evaluate eligibility for all candidate schemes.
+
+        Flow:
+        1. Validate inputs
+        2. Evaluate each scheme deterministically
+        3. Aggregate missing fields across schemes
+        4. If critical fields missing, return MISSING_INFO
+        5. For eligible schemes, generate LLM reasoning
+        6. Return results sorted by eligibility score
+
+        Args:
+            profile: Family profile with location, family_members, household
+            candidate_schemes: List of scheme dicts from SchemeRetrievalAgent
+            language: Language code for reasoning (currently only "en" supported)
+
+        Returns:
+            AgentResponse with eligible_schemes, ineligible_schemes, missing_fields
+        """
+        try:
+            # Step 1: Validate inputs
+            if not profile:
+                return AgentResponse.error("Profile is required")
+
+            if not candidate_schemes:
+                return AgentResponse.success(
+                    data={
+                        "eligible_schemes": [],
+                        "ineligible_schemes": [],
+                        "missing_fields": []
+                    },
+                    message="No candidate schemes to evaluate"
+                )
+
+            # Step 2: Evaluate all schemes
+            evaluation_results: List[SchemeEvaluationResult] = []
+            all_missing_fields: List[str] = []
+
+            for scheme in candidate_schemes:
+                result = evaluate_scheme_eligibility(scheme, profile)
+                evaluation_results.append(result)
+                all_missing_fields.extend(result.missing_fields)
+
+            # Step 3: Aggregate and prioritize missing fields
+            field_counts = Counter(all_missing_fields)
+            prioritized_missing = [
+                field for field, _ in field_counts.most_common()
+            ]
+
+            # Step 4: Check if missing fields would flip any schemes
+            # For now, if any scheme has missing fields, we continue evaluation
+            # but note the missing fields in the response
+
+            # Step 5: Separate eligible and ineligible schemes
+            eligible_results = [r for r in evaluation_results if r.is_eligible]
+            ineligible_results = [r for r in evaluation_results if not r.is_eligible]
+
+            # Sort eligible by score (highest first)
+            eligible_results.sort(key=lambda r: r.eligibility_score, reverse=True)
+
+            # Step 6: Build eligible schemes output with scheme details
+            eligible_schemes = []
+            for result in eligible_results:
+                # Find the original scheme to get benefit/documents/application
+                scheme = self._find_scheme(candidate_schemes, result.scheme_id)
+                benefit = scheme.get("benefit", {}) if scheme else {}
+                docs = scheme.get("documents_required", []) if scheme else []
+                application = scheme.get("application", {}) if scheme else {}
+
+                raw_benefit_amount = benefit.get("amount", 0)
+                try:
+                    benefit_amount = float(raw_benefit_amount) if raw_benefit_amount is not None else 0.0
+                except (TypeError, ValueError):
+                    benefit_amount = 0.0
+
+                eligible_schemes.append({
+                    "scheme_id": result.scheme_id,
+                    "scheme_name": result.scheme_name,
+                    "full_name": scheme.get("full_name", "") if scheme else "",
+                    "eligibility_score": round(result.eligibility_score, 2),
+                    "qualifying_members": result.qualifying_members,
+                    "qualifying_member_names": result.qualifying_member_names,
+                    "reasoning": "",  # Will be filled by LLM
+                    "benefit_amount": benefit_amount,
+                    "benefit_frequency": benefit.get("frequency", ""),
+                    "benefit_type": benefit.get("type", ""),
+                    "documents_required": docs,
+                    "benefit": benefit,  # Full benefit info for LLM prompt
+                    "application": application,  # Application details for next steps
+                })
+
+            # Step 7: Build ineligible schemes output
+            ineligible_schemes = []
+            for result in ineligible_results:
+                reason = self._build_ineligibility_reason(result)
+                ineligible_schemes.append({
+                    "scheme_id": result.scheme_id,
+                    "scheme_name": result.scheme_name,
+                    "reason": reason,
+                    "missing_fields": result.missing_fields,
+                })
+
+            # Step 8: Generate LLM reasoning for eligible schemes
+            if eligible_schemes:
+                reasoning_map = self._generate_reasoning_batch(
+                    profile, eligible_schemes
+                )
+                # Update eligible schemes with reasoning
+                for scheme in eligible_schemes:
+                    scheme["reasoning"] = reasoning_map.get(
+                        scheme["scheme_id"], ""
+                    )
+
+            # Step 9: Calculate near-miss schemes for requested category
+            near_miss_schemes = []
+            req_category = requested_category or profile.get("requested_category")
+            if req_category and ineligible_results:
+                for result in ineligible_results:
+                    scheme = self._find_scheme(candidate_schemes, result.scheme_id)
+                    if scheme:
+                        near_miss = self._calculate_near_miss(scheme, result, req_category)
+                        if near_miss:
+                            near_miss_schemes.append(near_miss)
+                # Sort by near-miss score (highest first)
+                near_miss_schemes.sort(key=lambda x: x["near_miss_score"], reverse=True)
+                logger.info(f"Calculated {len(near_miss_schemes)} near-miss schemes for category: {req_category}")
+
+            # Clean up internal fields from output
+            for scheme in eligible_schemes:
+                scheme.pop("benefit", None)  # Remove full benefit used for prompt
+
+            return AgentResponse.success(
+                data={
+                    "eligible_schemes": eligible_schemes,
+                    "ineligible_schemes": ineligible_schemes,
+                    "near_miss_schemes": near_miss_schemes,
+                    "missing_fields": prioritized_missing,
+                    "evaluation_summary": {
+                        "total_evaluated": len(candidate_schemes),
+                        "eligible_count": len(eligible_schemes),
+                        "ineligible_count": len(ineligible_schemes),
+                        "near_miss_count": len(near_miss_schemes),
+                        "schemes_with_missing_fields": sum(
+                            1 for r in evaluation_results if r.missing_fields
+                        )
+                    }
+                },
+                message=f"Evaluated {len(candidate_schemes)} schemes: "
+                        f"{len(eligible_schemes)} eligible, {len(ineligible_schemes)} ineligible"
+            )
+
+        except Exception as e:
+            logger.error(f"Eligibility evaluation failed: {e}", exc_info=True)
+            return AgentResponse.error(f"Eligibility evaluation failed: {str(e)}")
+
+    def _find_scheme(
+        self,
+        schemes: List[Dict[str, Any]],
+        scheme_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """Find scheme by ID in list."""
+        for scheme in schemes:
+            if scheme.get("scheme_id") == scheme_id:
+                return scheme
+        return None
+
+    def _build_ineligibility_reason(self, result: SchemeEvaluationResult) -> str:
+        """Build human-readable reason for ineligibility."""
+        reasons = []
+
+        if result.exclusion_triggered:
+            exclusion_names = {
+                "receiving_other_pension": "already receiving another pension",
+                "remarried": "applicant has remarried",
+                "income_tax_payer": "household pays income tax",
+                "government_employee": "family member is government employee",
+                "institutional_land_holder": "institutional land holder",
+                "former_minister": "former minister in family",
+                "pension_above_10000": "pension amount exceeds Rs 10,000",
+            }
+            reason = exclusion_names.get(
+                result.exclusion_triggered,
+                result.exclusion_triggered
+            )
+            reasons.append(f"Excluded: {reason}")
+
+        if result.failed_hard_rules:
+            for rule in result.failed_hard_rules[:3]:  # Limit to 3 reasons
+                field = rule.get("field", "").split(".")[-1]
+                operator = rule.get("operator", "")
+                value = rule.get("value", rule.get("contains", ""))
+
+                if operator == "in":
+                    reasons.append(f"{field} not in {value}")
+                elif operator == "==":
+                    reasons.append(f"{field} is not {value}")
+                elif operator == ">=":
+                    reasons.append(f"{field} below {value}")
+                elif operator == "<=":
+                    reasons.append(f"{field} above {value}")
+                elif operator == ">":
+                    reasons.append(f"{field} not greater than {value}")
+                elif operator == "<":
+                    reasons.append(f"{field} not less than {value}")
+                else:
+                    reasons.append(f"{field} check failed")
+
+        if result.missing_fields:
+            reasons.append(f"Missing: {', '.join(result.missing_fields[:3])}")
+
+        if not result.qualifying_members and not result.missing_fields:
+            reasons.append("No family member meets all criteria")
+
+        return "; ".join(reasons) if reasons else "Does not meet eligibility criteria"
+
+    def _generate_reasoning_batch(
+        self,
+        profile: Dict[str, Any],
+        eligible_schemes: List[Dict[str, Any]]
+    ) -> Dict[str, str]:
+        """
+        Generate reasoning for all eligible schemes in a single LLM call.
+
+        Args:
+            profile: Family profile
+            eligible_schemes: List of eligible scheme dicts
+
+        Returns:
+            Dict mapping scheme_id to reasoning string
+        """
+        if not eligible_schemes:
+            return {}
+
+        prompt = build_eligibility_reasoning_prompt(profile, eligible_schemes)
+
+        # Try with retries
+        for attempt in range(self.max_retries + 1):
+            try:
+                result = invoke_with_json_output(
+                    prompt=prompt,
+                    max_tokens=2048,
+                    temperature=0.3,
+                    system_prompt=ELIGIBILITY_SYSTEM_PROMPT
+                )
+
+                # Validate result is a dict with string values
+                if isinstance(result, dict):
+                    return {
+                        k: str(v) for k, v in result.items()
+                        if isinstance(k, str)
+                    }
+
+                logger.warning(f"LLM returned non-dict result: {type(result)}")
+
+            except Exception as e:
+                logger.warning(
+                    f"LLM reasoning attempt {attempt + 1} failed: {e}"
+                )
+                if attempt < self.max_retries:
+                    continue
+
+        # All retries failed - return empty reasoning
+        logger.warning("All LLM reasoning attempts failed, returning without reasoning")
+        return {}
+
+    def _calculate_near_miss(
+        self,
+        scheme: Dict,
+        evaluation: SchemeEvaluationResult,
+        requested_category: Optional[str]
+    ) -> Optional[Dict]:
+        """
+        Calculate near-miss info for schemes user didn't qualify for.
+
+        Args:
+            scheme: The scheme dict
+            evaluation: Evaluation result for the scheme
+            requested_category: User's requested category (housing, education, etc.)
+
+        Returns:
+            Near-miss dict with guidance, or None if not applicable
+        """
+        # Get scheme category
+        scheme_category = scheme.get("category", "").lower()
+
+        # Only process if matches requested category (or no category filter)
+        if requested_category and scheme_category != requested_category:
+            return None
+
+        # Calculate how close (passed hard rules / total hard rules)
+        passed = len(evaluation.passed_hard_rules)
+        total = passed + len(evaluation.failed_hard_rules)
+        near_miss_score = passed / total if total > 0 else 0
+
+        # Only include if reasonably close (>50% rules passed)
+        if near_miss_score < 0.5:
+            return None
+
+        # Generate how-to-qualify guidance
+        failed_rules = [self._rule_to_key(rule) for rule in evaluation.failed_hard_rules]
+        how_to_qualify = self._generate_qualification_steps(scheme, failed_rules)
+        meaningful_steps = [s for s in how_to_qualify if s and "Contact your local CSC center" not in s]
+
+        # Do not surface near-miss when we have no specific actionable guidance
+        if not meaningful_steps:
+            return None
+
+        scheme_name = scheme.get("scheme_name") or scheme.get("name") or scheme.get("full_name") or scheme.get("scheme_id")
+        raw_docs = scheme.get("documents_required", []) or []
+        required_documents = []
+        for doc in raw_docs:
+            if isinstance(doc, str):
+                required_documents.append(doc)
+            elif isinstance(doc, dict):
+                required_documents.append(doc.get("name") or doc.get("display_name") or doc.get("doc_type"))
+        required_documents = [d for d in required_documents if d]
+        application = scheme.get("application", {}) or {}
+
+        return {
+            "scheme_id": scheme.get("scheme_id"),
+            "scheme_name": scheme_name,
+            "full_name": scheme.get("full_name"),
+            "near_miss_score": round(near_miss_score, 2),
+            "failed_rules": failed_rules,
+            "how_to_qualify": meaningful_steps,
+            "required_documents": required_documents,
+            "visit_office": application.get("offline_office", "Nearest CSC / Gram Panchayat office"),
+            "apply_online": application.get("portal"),
+            "category": scheme_category
+        }
+
+    def _rule_to_key(self, rule: Dict[str, Any]) -> str:
+        """Convert a hard-rule dict to a stable key string for guidance mapping."""
+        if not isinstance(rule, dict):
+            return str(rule)
+
+        field = rule.get("field", "")
+        if field:
+            return field
+
+        if "contains" in rule:
+            return f"contains:{rule.get('contains')}"
+
+        return "unknown_rule"
+
+    def _generate_qualification_steps(
+        self,
+        scheme: Dict,
+        failed_rules: List[str]
+    ) -> List[str]:
+        """
+        Generate actionable steps to become eligible.
+
+        Args:
+            scheme: The scheme dict
+            failed_rules: List of rule names that failed
+
+        Returns:
+            List of actionable guidance strings
+        """
+        steps = []
+
+        # Map common rule failures to guidance
+        guidance_map = {
+            "ration_card_type": "Get a BPL or Antyodaya ration card from your Tehsil office",
+            "location.rural_urban": "This scheme is for specific areas only (rural/urban)",
+            "location.is_rural": "This scheme is for rural areas only",
+            "income": "Your income exceeds the limit. Consider schemes with higher income thresholds",
+            "total_annual_income": "Your income exceeds the limit for this scheme",
+            "housing_type": "You need to be homeless or living in kutcha/semi-pucca house",
+            "land_owned": "Land ownership requirement not met",
+            "land_acres": "Land requirement not met for this scheme",
+            "age": "Age requirement not met for this scheme",
+            "gender": "This scheme is for a specific gender",
+            "occupation": "This scheme is for a specific occupation type",
+            "caste_category": "This scheme is for specific caste categories (SC/ST/OBC)",
+        }
+
+        for rule in failed_rules:
+            rule_lower = rule.lower()
+            matched = False
+            for key, guidance in guidance_map.items():
+                if key in rule_lower:
+                    if guidance not in steps:  # Avoid duplicates
+                        steps.append(guidance)
+                    matched = True
+                    break
+
+            if not matched:
+                # Generic guidance for unmatched rules
+                clean_rule = rule.replace("_", " ").replace(".", " ")
+                generic_msg = f"Check {clean_rule} requirement"
+                if generic_msg not in steps:
+                    steps.append(generic_msg)
+
+        return steps if steps else ["Contact your local CSC center for guidance"]

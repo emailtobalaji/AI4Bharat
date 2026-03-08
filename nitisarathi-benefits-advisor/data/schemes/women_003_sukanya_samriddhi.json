@@ -1,0 +1,42 @@
+{
+  "scheme_id": "WOMEN-003",
+  "name": "Sukanya Samriddhi",
+  "full_name": "Sukanya Samriddhi Yojana",
+  "name_hi": "सुकन्या समृद्धि योजना",
+  "category": "women",
+  "ministry": "Ministry of Finance",
+  "level": "central",
+  "benefit": {
+    "type": "savings",
+    "interest_rate": 8.2,
+    "frequency": "yearly",
+    "description": "8.2% interest (2024), tax-free maturity, for girl child education/marriage"
+  },
+  "eligibility": {
+    "hard_rules": [
+      {"field": "member.gender", "operator": "==", "value": "female"},
+      {"field": "member.age", "operator": "<", "value": 10}
+    ],
+    "soft_rules": [],
+    "exclusions": [
+      "more_than_2_accounts_per_family"
+    ]
+  },
+  "eligibility_code": "def check(member, household):\n    is_girl = member['gender'] == 'female'\n    age_valid = member['age'] < 10\n    return is_girl and age_valid",
+  "documents_required": [
+    {"doc_type": "birth_certificate", "mandatory": true, "description": "Girl child's birth certificate"},
+    {"doc_type": "aadhaar", "mandatory": true, "description": "Parent's Aadhaar Card"},
+    {"doc_type": "address_proof", "mandatory": true, "description": "Address proof of parent/guardian"}
+  ],
+  "application": {
+    "portal": null,
+    "offline_office": "Post Office / Authorized Bank",
+    "process": "Open account at post office or bank with min Rs 250 deposit",
+    "deadline": null
+  },
+  "stacks_with": [],
+  "conflicts_with": [],
+  "prerequisites": [],
+  "source_url": "https://www.myscheme.gov.in/schemes/ssy",
+  "last_updated": "2026-02-26"
+}
