@@ -24,11 +24,11 @@ _document_registry_cache: Optional[dict] = None
 
 def load_all_schemes() -> list[dict]:
     """
-    Load all scheme JSON files from S3 or local fallback.
+    Load all scheme JSON files from S3 or bundled fallback.
 
     First tries to load from consolidated schemes.json (new format).
     Falls back to individual scheme files (old format).
-    Falls back to local files for development.
+    Falls back to bundled files for development.
 
     Returns:
         List of scheme dictionaries
@@ -83,20 +83,20 @@ def load_all_schemes() -> list[dict]:
     except ClientError as e:
         logger.warning(f"Failed to load individual schemes from S3: {e}")
 
-    # Try 3: Load from local files (development fallback)
-    schemes = _load_local_schemes()
+    # Try 3: Load from bundled files (development fallback)
+    schemes = _load_bundled_schemes()
     if schemes:
         _schemes_cache = schemes
-        logger.info(f"Loaded {len(schemes)} schemes from local files")
+        logger.info(f"Loaded {len(schemes)} schemes from bundled files")
         return schemes
 
     logger.error("Failed to load schemes from any source")
-    raise Exception("Failed to load schemes from S3 or local files")
+    raise Exception("Failed to load schemes from S3 or bundled files")
 
 
-def _load_local_schemes() -> list[dict]:
+def _load_bundled_schemes() -> list[dict]:
     """
-    Load schemes from local data directory (development fallback).
+    Load schemes from bundled data directory (development fallback).
 
     Returns:
         List of scheme dictionaries
@@ -114,10 +114,10 @@ def _load_local_schemes() -> list[dict]:
                 data = json.load(f)
                 schemes = data.get("schemes", [])
                 if schemes:
-                    logger.info(f"Loaded {len(schemes)} schemes from local consolidated file")
+                    logger.info(f"Loaded {len(schemes)} schemes from bundled consolidated file")
                     return schemes
         except Exception as e:
-            logger.warning(f"Failed to load local consolidated schemes: {e}")
+            logger.warning(f"Failed to load bundled consolidated schemes: {e}")
 
     # Try individual scheme files
     schemes_dir = os.path.join(base_path, "data", "schemes")
@@ -131,7 +131,7 @@ def _load_local_schemes() -> list[dict]:
                         scheme_data = _normalize_scheme_format(scheme_data)
                         schemes.append(scheme_data)
         except Exception as e:
-            logger.warning(f"Failed to load local individual schemes: {e}")
+            logger.warning(f"Failed to load bundled individual schemes: {e}")
 
     return schemes
 

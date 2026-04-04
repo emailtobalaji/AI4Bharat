@@ -7,6 +7,7 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
   const [expandedScheme, setExpandedScheme] = useState(null)
   const [activeTab, setActiveTab] = useState('schemes')
   const [uploadedDocs, setUploadedDocs] = useState({})
+  const usePlaceholderUpload = true
 
   if (!results) {
     return (
@@ -19,10 +20,20 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
   // Handle both old and new result formats
   const finalSchemes = results.final_schemes || results.eligibility_result?.eligible_schemes || []
   const nearMissSchemes = results.near_miss_schemes || results.eligibility_result?.near_miss_schemes || []
+  const alternateSchemes = results.alternate_schemes || results.eligibility_result?.alternate_schemes || []
   const totalBenefit = results.total_benefit || results.roadmap?.total_benefit?.grand_total || 0
   const documentsRequired = results.documents_required || results.documents?.documents_required || []
   const roadmapSteps = results.roadmap_steps || results.roadmap?.steps || []
+  const applicationPlan = results.application_plan || results.roadmap?.application_plan || []
+  const benefitBreakdown = results.benefit_breakdown || {}
+  const optimizationSummary = results.optimization_summary || {}
   const explanation = results.explanation || results.documents?.summary || ''
+  const familyMembers = results.profile?.family_members || []
+  const headMember = familyMembers.find((m) => m.relationship === 'self') || familyMembers[0] || null
+  const otherMembers = familyMembers.filter((m, i) => {
+    if (!headMember) return true
+    return i !== familyMembers.indexOf(headMember)
+  })
 
   const formatCurrency = (amount) => {
     if (!amount) return '0'
@@ -80,6 +91,15 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
       }
     })
 
+  const normalizedAlternates = alternateSchemes
+    .filter((scheme) => scheme?.scheme_name)
+    .map((scheme) => ({
+      schemeName: scheme.scheme_name,
+      category: scheme.category || 'general',
+      message: scheme.message || 'Can be explored based on your profile',
+      type: scheme.type || 'near_miss'
+    }))
+
   return (
     <div className="flex-1 overflow-y-auto p-6">
       <div className="max-w-4xl mx-auto">
@@ -95,6 +115,26 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
             Based on the information you provided
           </p>
         </div>
+
+        {(benefitBreakdown?.annual_cash || optimizationSummary?.selected_count != null) && (
+          <div className="bg-white rounded-xl shadow-card p-4 mb-8">
+            <h2 className="text-lg font-semibold text-text-dark mb-2">Benefit Optimization Summary</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+              <div className="bg-bg-cream rounded-lg p-3">
+                <p className="text-text-muted">Annual Cash</p>
+                <p className="font-semibold text-text-dark">Rs. {(benefitBreakdown.annual_cash || 0).toLocaleString('en-IN')}</p>
+              </div>
+              <div className="bg-bg-cream rounded-lg p-3">
+                <p className="text-text-muted">One-time Benefit</p>
+                <p className="font-semibold text-text-dark">Rs. {(benefitBreakdown.one_time || 0).toLocaleString('en-IN')}</p>
+              </div>
+              <div className="bg-bg-cream rounded-lg p-3">
+                <p className="text-text-muted">Alternatives Dropped</p>
+                <p className="font-semibold text-text-dark">{optimizationSummary.dropped_count || 0}</p>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
@@ -119,6 +159,32 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
             <span className="text-3xl font-bold text-primary-orange">{documentsRequired.length}</span>
           </div>
         </div>
+
+        {/* Family Graph quick view (always visible) */}
+        {familyMembers.length > 0 && (
+          <section className="mb-8">
+            <h2 className="text-lg font-semibold text-text-dark mb-4">Family Graph</h2>
+            <div className="bg-white rounded-xl shadow-card p-4">
+              <div className="flex flex-wrap gap-3">
+                {familyMembers.map((member, idx) => (
+                  <div
+                    key={`${member.name || 'member'}-${idx}`}
+                    className={`px-3 py-2 rounded-lg border text-sm ${
+                      member.relationship === 'self'
+                        ? 'bg-primary-orange/10 border-primary-orange/30'
+                        : 'bg-bg-cream border-border-light'
+                    }`}
+                  >
+                    <p className="font-medium text-text-dark">{member.name || `Member ${idx + 1}`}</p>
+                    <p className="text-xs text-text-muted">
+                      {member.age ? `${member.age} yrs` : 'Age N/A'} • {member.gender || 'N/A'} • {member.relationship || 'family'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Action Buttons */}
         <div className="flex flex-wrap gap-3 mb-8">
@@ -181,6 +247,16 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
             }`}
           >
             Roadmap ({roadmapSteps.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('family')}
+            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              activeTab === 'family'
+                ? 'border-primary-orange text-primary-orange'
+                : 'border-transparent text-text-muted hover:text-text-dark'
+            }`}
+          >
+            Family Graph ({familyMembers.length})
           </button>
         </div>
 
@@ -307,10 +383,11 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
                         <th className="px-4 py-3 text-left font-semibold text-text-dark">Where to Apply</th>
                         <th className="px-4 py-3 text-left font-semibold text-text-dark">Online Link</th>
                         <th className="px-4 py-3 text-left font-semibold text-text-dark">Documents Required</th>
+                        <th className="px-4 py-3 text-left font-semibold text-text-dark">Upload</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-light">
-                      {finalSchemes.map((scheme, index) => {
+                      {(applicationPlan.length > 0 ? applicationPlan : finalSchemes).map((scheme, index) => {
                         const docs = (scheme.required_documents || scheme.documents_required || [])
                           .map((doc) => (typeof doc === 'string' ? doc : doc.name || doc.doc_type))
                           .filter(Boolean)
@@ -320,12 +397,12 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
                               {scheme.name || scheme.scheme_name}
                             </td>
                             <td className="px-4 py-3 text-text-muted">
-                              {scheme.application?.offline_office || 'Nearest CSC / Gram Panchayat office'}
+                              {scheme.visit_office || scheme.application?.offline_office || 'Nearest CSC / Gram Panchayat office'}
                             </td>
                             <td className="px-4 py-3 text-text-muted">
-                              {scheme.application?.portal ? (
+                              {(scheme.apply_online || scheme.application?.portal) ? (
                                 <a
-                                  href={scheme.application.portal}
+                                  href={scheme.apply_online || scheme.application?.portal}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-primary-orange underline"
@@ -338,6 +415,15 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
                             </td>
                             <td className="px-4 py-3 text-text-muted">
                               {docs.length > 0 ? docs.join(', ') : 'As per scheme office checklist'}
+                            </td>
+                            <td className="px-4 py-3 text-text-muted">
+                              <button
+                                type="button"
+                                disabled
+                                className="px-3 py-2 rounded-lg bg-gray-100 text-text-muted text-xs font-medium cursor-not-allowed"
+                              >
+                                Upload (Coming soon)
+                              </button>
                             </td>
                           </tr>
                         )
@@ -399,6 +485,34 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
               )}
             </section>
 
+            {normalizedAlternates.length > 0 && (
+              <section className="mb-8">
+                <h2 className="text-lg font-semibold text-text-dark mb-4">More Schemes You Can Explore</h2>
+                <div className="bg-white rounded-xl shadow-card overflow-x-auto">
+                  <table className="min-w-full text-sm">
+                    <thead className="bg-bg-cream">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-semibold text-text-dark">Scheme</th>
+                        <th className="px-4 py-3 text-left font-semibold text-text-dark">Category</th>
+                        <th className="px-4 py-3 text-left font-semibold text-text-dark">Status</th>
+                        <th className="px-4 py-3 text-left font-semibold text-text-dark">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-light">
+                      {normalizedAlternates.map((alt, index) => (
+                        <tr key={`${alt.schemeName}-${index}`}>
+                          <td className="px-4 py-3 text-text-dark font-medium">{alt.schemeName}</td>
+                          <td className="px-4 py-3 text-text-muted capitalize">{alt.category}</td>
+                          <td className="px-4 py-3 text-text-muted">{alt.type === 'eligible_now' ? 'Eligible Now' : 'Near Eligible'}</td>
+                          <td className="px-4 py-3 text-text-dark">{alt.message}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
           </>
         )}
 
@@ -451,13 +565,23 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
                           {doc.mandatory ? 'Required' : 'Recommended'}
                         </StatusBadge>
                       )}
-                      {sessionId && (
-                        <DocumentUploadButton
-                          documentType={docType}
-                          sessionId={sessionId}
-                          onUploadComplete={handleUploadComplete}
-                          initialStatus={uploaded ? 'uploaded' : 'pending'}
-                        />
+                      {usePlaceholderUpload ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="px-3 py-2 rounded-lg bg-gray-100 text-text-muted text-xs font-medium cursor-not-allowed"
+                        >
+                          Upload (Coming soon)
+                        </button>
+                      ) : (
+                        sessionId && (
+                          <DocumentUploadButton
+                            documentType={docType}
+                            sessionId={sessionId}
+                            onUploadComplete={handleUploadComplete}
+                            initialStatus={uploaded ? 'uploaded' : 'pending'}
+                          />
+                        )
                       )}
                     </div>
                   </div>
@@ -528,6 +652,57 @@ function ResultsDashboard({ results, onStartOver, sessionId }) {
                 </div>
               ))}
             </div>
+          </section>
+        )}
+
+        {activeTab === 'family' && (
+          <section className="mb-8">
+            <h2 className="text-lg font-semibold text-text-dark mb-4">
+              Family Graph
+            </h2>
+            {familyMembers.length === 0 ? (
+              <div className="bg-white rounded-xl shadow-card p-6 text-sm text-text-muted">
+                Family details are not available yet.
+              </div>
+            ) : (
+              <div className="bg-white rounded-xl shadow-card p-6">
+                <div className="flex flex-col items-center">
+                  {headMember && (
+                    <>
+                      <div className="px-4 py-3 rounded-xl bg-primary-orange/10 border border-primary-orange/20 text-center mb-2 min-w-[220px]">
+                        <p className="font-semibold text-text-dark">{headMember.name || 'Head of Family'}</p>
+                        <p className="text-xs text-text-muted">
+                          {headMember.age ? `${headMember.age} yrs` : 'Age N/A'} • {headMember.gender || 'N/A'} • {headMember.occupation || 'N/A'}
+                        </p>
+                        <p className="text-xs text-primary-orange font-medium mt-1">self</p>
+                      </div>
+                      {otherMembers.length > 0 && (
+                        <div className="w-px h-6 bg-border-light mb-2" />
+                      )}
+                    </>
+                  )}
+
+                  {otherMembers.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 w-full">
+                      {otherMembers.map((member, idx) => (
+                        <div
+                          key={`${member.name || 'member'}-${idx}`}
+                          className="px-4 py-3 rounded-xl bg-bg-cream border border-border-light text-center"
+                        >
+                          <p className="font-medium text-text-dark">{member.name || `Member ${idx + 1}`}</p>
+                          <p className="text-xs text-text-muted">
+                            {member.age ? `${member.age} yrs` : 'Age N/A'} • {member.gender || 'N/A'} • {member.occupation || 'N/A'}
+                          </p>
+                          <p className="text-xs text-primary-orange font-medium mt-1">
+                            {member.relationship || 'family member'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </section>
         )}
 

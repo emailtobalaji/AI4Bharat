@@ -8,6 +8,7 @@ with chain-of-thought prompting and multilingual support.
 import json
 import logging
 import re
+from difflib import get_close_matches
 from typing import Any, Dict, List, Optional, Tuple
 
 from agents.contracts import AgentResponse, AgentStatus, IntakeStage, ProfileData
@@ -84,6 +85,13 @@ class IntakeAgent:
 
     STAGES = list(IntakeStage)
     MAX_RETRIES = 2
+    HOUSEHOLD_FIELD_ORDER = [
+        "total_annual_income",
+        "land_acres",
+        "ration_card_type",
+        "housing_type",
+        "caste_category",
+    ]
 
     def __init__(self):
         """Initialize the Intake Agent."""
@@ -132,6 +140,13 @@ class IntakeAgent:
             # Convert string stage to enum
             current_stage = IntakeStage(intake_stage) if isinstance(intake_stage, str) else intake_stage
 
+            if user_message and user_message.lower().strip() in {"edit last answer", "edit", "change answer"}:
+                return AgentResponse.missing_info(
+                    required_fields=self._required_fields_for_stage(current_stage),
+                    next_question=self._question_for_stage(current_stage, language),
+                    data={"profile": profile, "intake_stage": current_stage.value}
+                )
+
             # Handle each stage
             if current_stage == IntakeStage.LANGUAGE:
                 return self._handle_language_stage(user_message, profile)
@@ -161,6 +176,28 @@ class IntakeAgent:
         except Exception as e:
             logger.error(f"Intake processing error: {str(e)}")
             return AgentResponse.error(f"Error processing input: {str(e)}")
+
+    def _required_fields_for_stage(self, stage: IntakeStage) -> List[str]:
+        if stage == IntakeStage.LOCATION:
+            return ["state", "district"]
+        if stage == IntakeStage.PRIMARY_MEMBER:
+            return ["name", "age", "gender", "occupation"]
+        if stage == IntakeStage.OTHER_MEMBERS:
+            return ["other_members"]
+        if stage == IntakeStage.HOUSEHOLD:
+            return ["total_annual_income"]
+        return ["preferred_language"]
+
+    def _question_for_stage(self, stage: IntakeStage, language: str) -> str:
+        if stage == IntakeStage.LOCATION:
+            return INTAKE_QUESTIONS["LOCATION"][language]
+        if stage == IntakeStage.PRIMARY_MEMBER:
+            return INTAKE_QUESTIONS["PRIMARY_MEMBER"][language]
+        if stage == IntakeStage.OTHER_MEMBERS:
+            return INTAKE_QUESTIONS["OTHER_MEMBERS_CONTINUE"][language]
+        if stage == IntakeStage.HOUSEHOLD:
+            return INTAKE_QUESTIONS["HOUSEHOLD_INCOME_ONLY"][language]
+        return INTAKE_QUESTIONS["LANGUAGE"]["en"]
 
     def get_initial_question(self, language: str = "en") -> AgentResponse:
         """Get the initial question to start intake."""
@@ -406,6 +443,57 @@ class IntakeAgent:
         retry_count: int
     ) -> AgentResponse:
         """Handle other family members collection."""
+        pending_correction = profile.get("_pending_correction")
+
+        if pending_correction and pending_correction.get("type") == "relationship":
+            suggestion = pending_correction.get("value")
+            followup_idx = pending_correction.get("member_index")
+            members = profile.get("family_members", [])
+            member_name = f"Member {followup_idx + 1}" if followup_idx is not None else "Member"
+            if isinstance(followup_idx, int) and 0 <= followup_idx < len(members):
+                member_name = members[followup_idx].get("name", member_name)
+
+            if self._is_yes(user_message):
+                if isinstance(followup_idx, int) and 0 <= followup_idx < len(members):
+                    members[followup_idx]["relationship"] = suggestion
+                    members[followup_idx]["gender"] = self._infer_gender_from_relationship(suggestion)
+                profile.pop("_pending_correction", None)
+                profile.pop("_followup_member_index", None)
+
+                followup_result = self._check_members_need_followup(profile, language)
+                if followup_result.get("status") == "need_followup":
+                    profile["_followup_member_index"] = followup_result.get("followup_member_index")
+                    return AgentResponse.missing_info(
+                        required_fields=["member_details"],
+                        next_question=followup_result["next_question"],
+                        data={"profile": profile, "intake_stage": IntakeStage.OTHER_MEMBERS.value}
+                    )
+                return AgentResponse.missing_info(
+                    required_fields=["other_members"],
+                    next_question=INTAKE_QUESTIONS["OTHER_MEMBERS_CONTINUE"][language],
+                    data={"profile": profile, "intake_stage": IntakeStage.OTHER_MEMBERS.value}
+                )
+
+            if self._is_no(user_message):
+                profile.pop("_pending_correction", None)
+                return AgentResponse.missing_info(
+                    required_fields=["member_details"],
+                    next_question=(
+                        f"Please reply with one of: wife, husband, son, daughter, mother, father "
+                        f"(for {member_name})."
+                    ) if language == "en" else INTAKE_QUESTIONS["CLARIFICATION_GENERIC"][language],
+                    data={"profile": profile, "intake_stage": IntakeStage.OTHER_MEMBERS.value}
+                )
+
+            return AgentResponse.missing_info(
+                required_fields=["correction_confirm"],
+                next_question=INTAKE_QUESTIONS["CORRECTION_CONFIRM_RELATIONSHIP"][language].format(
+                    suggestion=suggestion,
+                    name=member_name
+                ),
+                data={"profile": profile, "intake_stage": IntakeStage.OTHER_MEMBERS.value}
+            )
+
         # Handle followup response for member relationship/gender
         followup_idx = profile.get('_followup_member_index')
         if followup_idx is not None:
@@ -433,6 +521,28 @@ class IntakeAgent:
                 return AgentResponse.missing_info(
                     required_fields=["other_members"],
                     next_question=INTAKE_QUESTIONS["OTHER_MEMBERS_CONTINUE"][language],
+                    data={
+                        "profile": profile,
+                        "intake_stage": IntakeStage.OTHER_MEMBERS.value,
+                    }
+                )
+            suggestion = self._suggest_relationship(user_message)
+            if suggestion:
+                profile["_pending_correction"] = {
+                    "type": "relationship",
+                    "value": suggestion,
+                    "member_index": followup_idx
+                }
+                members = profile.get("family_members", [])
+                member_name = f"Member {followup_idx + 1}"
+                if 0 <= followup_idx < len(members):
+                    member_name = members[followup_idx].get("name", member_name)
+                return AgentResponse.missing_info(
+                    required_fields=["correction_confirm"],
+                    next_question=INTAKE_QUESTIONS["CORRECTION_CONFIRM_RELATIONSHIP"][language].format(
+                        suggestion=suggestion,
+                        name=member_name
+                    ),
                     data={
                         "profile": profile,
                         "intake_stage": IntakeStage.OTHER_MEMBERS.value,
@@ -471,8 +581,8 @@ class IntakeAgent:
                 )
             # Move to household stage
             return AgentResponse.missing_info(
-                required_fields=["total_annual_income", "land_acres", "ration_card_type"],
-                next_question=INTAKE_QUESTIONS["HOUSEHOLD"][language],
+                required_fields=["total_annual_income"],
+                next_question=INTAKE_QUESTIONS["HOUSEHOLD_INCOME_ONLY"][language],
                 data={
                     "profile": profile,
                     "intake_stage": IntakeStage.HOUSEHOLD.value,
@@ -558,8 +668,8 @@ class IntakeAgent:
         else:
             # Could not extract, assume no more members
             return AgentResponse.missing_info(
-                required_fields=["total_annual_income", "land_acres", "ration_card_type"],
-                next_question=INTAKE_QUESTIONS["HOUSEHOLD"][language],
+                required_fields=["total_annual_income"],
+                next_question=INTAKE_QUESTIONS["HOUSEHOLD_INCOME_ONLY"][language],
                 data={
                     "profile": profile,
                     "intake_stage": IntakeStage.HOUSEHOLD.value,
@@ -601,9 +711,10 @@ class IntakeAgent:
 
         profile["household"] = household
 
-        # Check if we have income (required field)
-        if household.get("total_annual_income") is not None:
-            # Profile complete
+        # One-by-one intake: determine next missing household field.
+        missing_fields = self._missing_household_fields(household)
+
+        if not missing_fields:
             return AgentResponse.success(
                 data={
                     "profile": profile,
@@ -612,30 +723,39 @@ class IntakeAgent:
                 },
                 message="Profile collection complete"
             )
-        else:
-            # Missing income
-            if retry_count >= self.MAX_RETRIES:
-                # Mark as unknown and complete
-                household["total_annual_income"] = 0
-                profile["household"] = household
+
+        current_field = missing_fields[0]
+        if self._indicates_skip(user_message) and current_field in {"housing_type", "caste_category"}:
+            household[current_field] = "UNKNOWN"
+            profile["household"] = household
+            missing_fields = self._missing_household_fields(household)
+            if not missing_fields:
                 return AgentResponse.success(
-                    data={
-                        "profile": profile,
-                        "intake_stage": IntakeStage.COMPLETE.value,
-                    },
+                    data={"profile": profile, "intake_stage": IntakeStage.COMPLETE.value},
+                    message="Profile collection complete"
+                )
+            current_field = missing_fields[0]
+
+        if current_field == "total_annual_income" and retry_count >= self.MAX_RETRIES:
+            household["total_annual_income"] = 0
+            profile["household"] = household
+            missing_fields = self._missing_household_fields(household)
+            if not missing_fields:
+                return AgentResponse.success(
+                    data={"profile": profile, "intake_stage": IntakeStage.COMPLETE.value},
                     message="Profile collection complete (income unknown)"
                 )
-            else:
-                # Ask specifically for income
-                return AgentResponse.missing_info(
-                    required_fields=["total_annual_income"],
-                    next_question=INTAKE_QUESTIONS["HOUSEHOLD_INCOME_ONLY"][language],
-                    data={
-                        "profile": profile,
-                        "intake_stage": IntakeStage.HOUSEHOLD.value,
-                        "retry_count": retry_count + 1
-                    }
-                )
+            current_field = missing_fields[0]
+
+        return AgentResponse.missing_info(
+            required_fields=[current_field],
+            next_question=self._household_question_for_field(current_field, language),
+            data={
+                "profile": profile,
+                "intake_stage": IntakeStage.HOUSEHOLD.value,
+                "retry_count": retry_count + (1 if extracted.get(current_field) is None else 0)
+            }
+        )
 
     # -------------------------
     # Extraction Helper Methods
@@ -1001,6 +1121,27 @@ class IntakeAgent:
 
         return {"status": "complete"}
 
+    def _missing_household_fields(self, household: Dict[str, Any]) -> List[str]:
+        """Return household fields still missing in intended capture order."""
+        missing: List[str] = []
+        for field in self.HOUSEHOLD_FIELD_ORDER:
+            value = household.get(field)
+            if value is None or value == "":
+                missing.append(field)
+        return missing
+
+    def _household_question_for_field(self, field: str, language: str) -> str:
+        """Get one-by-one household question for a specific field."""
+        mapping = {
+            "total_annual_income": "HOUSEHOLD_INCOME_ONLY",
+            "land_acres": "HOUSEHOLD_LAND_ONLY",
+            "ration_card_type": "HOUSEHOLD_RATION_ONLY",
+            "housing_type": "HOUSEHOLD_HOUSING_ONLY",
+            "caste_category": "HOUSEHOLD_CASTE_ONLY",
+        }
+        key = mapping.get(field, "HOUSEHOLD_INCOME_ONLY")
+        return INTAKE_QUESTIONS[key][language]
+
     def _normalize_state(self, state: str) -> str:
         """Normalize state name to standard format."""
         if not state:
@@ -1029,6 +1170,29 @@ class IntakeAgent:
             if rel in text_lower:
                 return rel
         return None
+
+    def _suggest_relationship(self, text: str) -> Optional[str]:
+        """Suggest closest relationship keyword for misspelled user input."""
+        tokens = re.findall(r"[a-zA-Z]+", text.lower())
+        if not tokens:
+            return None
+        for token in tokens:
+            matches = get_close_matches(token, RELATIONSHIP_MAP.keys(), n=1, cutoff=0.75)
+            if matches:
+                return matches[0]
+        return None
+
+    def _is_yes(self, text: str) -> bool:
+        text_lower = text.lower().strip()
+        return text_lower in {"y", "yes", "haan", "ha", "ho", "ok", "correct", "right"}
+
+    def _is_no(self, text: str) -> bool:
+        text_lower = text.lower().strip()
+        return text_lower in {"n", "no", "nahin", "nahi", "nope", "wrong"}
+
+    def _indicates_skip(self, text: str) -> bool:
+        text_lower = text.lower().strip()
+        return text_lower in {"skip", "na", "n/a", "not sure", "don't know", "dont know"}
 
     def _infer_gender_from_relationship(self, relationship: str) -> str:
         """Infer gender from relationship keyword."""

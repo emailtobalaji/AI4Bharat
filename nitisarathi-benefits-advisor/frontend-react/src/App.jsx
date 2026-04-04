@@ -61,6 +61,7 @@ function App() {
                     sessionLoading={sessionLoading}
                     language={language}
                     onSessionUpdate={setSession}
+                    onStartNewSession={handleNewChat}
                   />
                 }
               />

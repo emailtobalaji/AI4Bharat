@@ -1,0 +1,42 @@
+{
+  "scheme_id": "SOCIAL-001",
+  "name": "PMSBY",
+  "full_name": "Pradhan Mantri Suraksha Bima Yojana",
+  "name_hi": "प्रधानमंत्री सुरक्षा बीमा योजना",
+  "category": "social_security",
+  "ministry": "Ministry of Finance",
+  "level": "central",
+  "benefit": {
+    "type": "insurance",
+    "amount": 200000,
+    "frequency": "yearly",
+    "description": "Accident insurance cover up to Rs 2 lakh with low annual premium"
+  },
+  "eligibility": {
+    "hard_rules": [
+      {"field": "member.age", "operator": ">=", "value": 18},
+      {"field": "member.age", "operator": "<=", "value": 70}
+    ],
+    "soft_rules": [
+      {"field": "member.documents_held", "contains": "aadhaar", "weight": 1.0}
+    ],
+    "exclusions": []
+  },
+  "eligibility_code": "def check(member, household):\n    age_ok = 18 <= member['age'] <= 70\n    has_aadhaar = 'aadhaar' in member.get('documents_held', [])\n    return age_ok and has_aadhaar",
+  "documents_required": [
+    {"doc_type": "aadhaar", "mandatory": true, "description": "Aadhaar Card"},
+    {"doc_type": "bank_account", "mandatory": true, "description": "Bank Account Details"}
+  ],
+  "application": {
+    "portal": "https://jansuraksha.gov.in",
+    "offline_office": "Any Bank Branch / BC Agent / CSC",
+    "process": "Submit PMSBY enrollment form and auto-debit consent with bank account",
+    "deadline": "Annual renewal window",
+    "premium_note": "Premium around Rs 20 per year (as per latest bank notification)"
+  },
+  "stacks_with": ["HEALTH-001", "SOCIAL-002", "EMPLOY-001"],
+  "conflicts_with": [],
+  "prerequisites": [],
+  "source_url": "https://www.myscheme.gov.in/schemes/pmsby",
+  "last_updated": "2026-04-02"
+}

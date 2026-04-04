@@ -54,7 +54,7 @@ sys.path.insert(0, '.')
 from utils.scheme_db import sync_local_to_dynamodb
 result = sync_local_to_dynamodb()
 print(f'Synced {len(result) if result else 0} schemes to DynamoDB')
-" 2>/dev/null || echo "DynamoDB sync requires local Python environment"
+" 2>/dev/null || echo "DynamoDB sync requires project Python environment"
 
 echo ""
 echo "=========================================="

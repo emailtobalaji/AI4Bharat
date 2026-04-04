@@ -31,11 +31,16 @@ class MessageResponse(BaseModel):
     progress: int = 0
     is_complete: bool = False
     pending_fields: List[str] = Field(default_factory=list)
+    intake_progress: Optional[dict] = None
     final_schemes: Optional[List[dict]] = None
     total_benefit: Optional[int] = None
     documents_required: Optional[List[dict]] = None
     roadmap_steps: Optional[List[dict]] = None
     near_miss_schemes: Optional[List[dict]] = None
+    alternate_schemes: Optional[List[dict]] = None
+    benefit_breakdown: Optional[dict] = None
+    application_plan: Optional[List[dict]] = None
+    optimization_summary: Optional[dict] = None
     metadata: dict = Field(default_factory=dict)
 
 
@@ -53,9 +58,20 @@ class SessionResponse(BaseModel):
     created_at: str
     messages: List[dict] = Field(default_factory=list)
     profile: Optional[dict] = None
+    intake_progress: Optional[dict] = None
     family_graph: Optional[dict] = None
     results: Optional[dict] = None
     is_complete: bool = False
+
+
+class SessionSummary(BaseModel):
+    """Summary row for saved/recent sessions."""
+    session_id: str
+    title: str
+    updated_at: str
+    stage: str
+    is_complete: bool
+    eligible_count: int = 0
 
 
 @router.post("/session", response_model=SessionResponse)
@@ -107,6 +123,7 @@ async def create_session(request: SessionCreateRequest):
             created_at=created_at,
             messages=[],
             profile=session_data["profile"],
+            intake_progress=session_data.get("intake_progress"),
             family_graph=None,
             results=None,
             is_complete=False
@@ -139,16 +156,34 @@ async def get_session(session_id: str):
                 "documents_required": item.get("documents_required", []),
                 "roadmap_steps": item.get("roadmap_steps", []),
                 "near_miss_schemes": item.get("near_miss_schemes", []),
+                "alternate_schemes": item.get("alternate_schemes", []),
+                "benefit_breakdown": item.get("benefit_breakdown", {}),
+                "application_plan": item.get("application_plan", []),
+                "optimization_summary": item.get("optimization_summary", {}),
                 "explanation": item.get("explanation"),
             }
+
+        conversation_history = item.get("conversation_history", [])
+        messages = item.get("messages", [])
+        if not messages and conversation_history:
+            messages = [
+                {
+                    "role": msg.get("role"),
+                    "content": msg.get("content"),
+                    "timestamp": item.get("updated_at", item.get("created_at", ""))
+                }
+                for msg in conversation_history
+                if msg.get("role") and msg.get("content")
+            ]
 
         return SessionResponse(
             session_id=item["session_id"],
             language=item.get("language", "hi"),
             stage=item.get("stage", "INTAKE"),
             created_at=item.get("created_at", ""),
-            messages=item.get("messages", []),
+            messages=messages,
             profile=item.get("profile"),
+            intake_progress=item.get("intake_progress"),
             family_graph=item.get("family_graph"),
             results=results,
             is_complete=item.get("is_complete", False)
@@ -197,13 +232,19 @@ async def send_message(request: MessageRequest, background_tasks: BackgroundTask
             progress=result.get("progress", 0),
             is_complete=is_complete,
             pending_fields=result.get("pending_fields", []),
+            intake_progress=result.get("intake_progress", {}),
             final_schemes=result.get("final_schemes") if is_complete else None,
             total_benefit=result.get("total_benefit") if is_complete else None,
             documents_required=result.get("documents_required") if is_complete else None,
             roadmap_steps=result.get("roadmap_steps") if is_complete else None,
             near_miss_schemes=result.get("near_miss_schemes") if is_complete else None,
+            alternate_schemes=result.get("alternate_schemes") if is_complete else None,
+            benefit_breakdown=result.get("benefit_breakdown") if is_complete else None,
+            application_plan=result.get("application_plan") if is_complete else None,
+            optimization_summary=result.get("optimization_summary") if is_complete else None,
             metadata={
                 "reason": result.get("reason"),
+                "intake_progress": result.get("intake_progress", {}),
                 "profile": result.get("profile") if is_complete else None,
                 "familyMembers": result.get("profile", {}).get("family_members", [])
                     if result.get("stage") in ["HOUSEHOLD", "COMPLETE"] else None
@@ -231,6 +272,46 @@ async def delete_session(session_id: str):
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete session: {str(e)}")
+
+
+@router.get("/sessions", response_model=List[SessionSummary])
+async def list_sessions(limit: int = 20):
+    """List recent chat sessions for Saved page."""
+    try:
+        dynamodb = get_dynamodb()
+        table = dynamodb.Table(SESSIONS_TABLE)
+
+        response = table.scan(
+            ProjectionExpression="session_id, updated_at, created_at, stage, is_complete, final_schemes, profile",
+            Limit=max(1, min(limit, 100))
+        )
+        items = response.get("Items", [])
+
+        def build_title(item: dict) -> str:
+            profile = item.get("profile", {}) or {}
+            members = profile.get("family_members", []) or []
+            head = next((m for m in members if m.get("relationship") == "self"), None)
+            if head and head.get("name"):
+                return f"{head.get('name')} eligibility check"
+            return "Eligibility check"
+
+        sessions = []
+        for item in items:
+            sessions.append(
+                SessionSummary(
+                    session_id=item.get("session_id", ""),
+                    title=build_title(item),
+                    updated_at=item.get("updated_at", item.get("created_at", "")),
+                    stage=item.get("stage", "INTAKE"),
+                    is_complete=bool(item.get("is_complete", False)),
+                    eligible_count=len(item.get("final_schemes", []) or [])
+                )
+            )
+
+        sessions.sort(key=lambda s: s.updated_at or "", reverse=True)
+        return sessions[:limit]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to list sessions: {str(e)}")
 
 
 # Legacy endpoint - DEPRECATED

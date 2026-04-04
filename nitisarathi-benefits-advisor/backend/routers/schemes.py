@@ -55,8 +55,8 @@ class SchemesListResponse(BaseModel):
     page_size: int
 
 # Local data fallback
-def load_local_schemes():
-    """Load schemes from local data directory"""
+def load_bundled_schemes():
+    """Load schemes from bundled data directory"""
     schemes = []
     schemes_dir = os.path.join(os.path.dirname(__file__), "../../data/schemes")
 
@@ -102,10 +102,10 @@ def get_all_schemes():
             return schemes
 
     except Exception as e:
-        print(f"S3 load failed, using local data: {e}")
+        print(f"S3 load failed, using bundled data: {e}")
 
-    # Fallback to local data
-    _schemes_cache = load_local_schemes()
+    # Fallback to bundled data
+    _schemes_cache = load_bundled_schemes()
     return _schemes_cache
 
 @router.get("", response_model=SchemesListResponse)

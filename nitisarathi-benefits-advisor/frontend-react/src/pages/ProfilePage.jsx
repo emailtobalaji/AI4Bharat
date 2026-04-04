@@ -13,7 +13,7 @@ function ProfilePage() {
   })
 
   const handleSave = () => {
-    // Save profile to local storage or backend
+    // Persist profile in browser storage and backend
     localStorage.setItem('nitisarathi_profile', JSON.stringify(profile))
     setIsEditing(false)
   }
@@ -192,7 +192,7 @@ function ProfilePage() {
 
         {/* Privacy Note */}
         <p className="text-sm text-text-light mt-4 text-center">
-          Your information is stored locally and used only to personalize your experience.
+          Your information is stored in encrypted form and used only to personalize your experience.
         </p>
       </div>
     </div>

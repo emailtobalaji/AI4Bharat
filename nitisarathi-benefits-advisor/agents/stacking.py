@@ -9,6 +9,7 @@ import json
 import logging
 import os
 from collections import defaultdict
+from itertools import combinations
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from agents.contracts import AgentResponse, AgentStatus
@@ -172,6 +173,117 @@ class StackingAgent:
             return {"__household__"}
         return set(members)
 
+    def _annualize_scheme_benefit(self, scheme: Dict[str, Any]) -> Dict[str, float]:
+        """
+        Normalize scheme benefit into cash-equivalent dimensions.
+
+        Returns:
+            Dict with annual_cash, one_time, in_kind_estimate, annualized_total
+        """
+        raw_amount = scheme.get("benefit_amount", 0)
+        try:
+            amount = float(raw_amount) if raw_amount is not None else 0.0
+        except (TypeError, ValueError):
+            amount = 0.0
+
+        frequency = (scheme.get("benefit_frequency") or "").lower().strip()
+        benefit_type = (scheme.get("benefit_type") or "").lower().strip()
+
+        multiplier = FREQUENCY_MULTIPLIERS.get(frequency, 1)
+        annual_cash = amount * multiplier
+        one_time = 0.0
+        in_kind_estimate = 0.0
+
+        if frequency in {"one-time", "one_time", "lump_sum"}:
+            one_time = amount
+            # Keep annual cash as conservative yearly-equivalent view.
+            annual_cash = amount
+
+        if benefit_type in {"in_kind", "service", "insurance", "cover"}:
+            # Conservative proxy so non-cash schemes contribute to ranking.
+            in_kind_estimate = max(amount * 0.25, 1000.0 if amount <= 0 else 0.0)
+
+        annualized_total = annual_cash + (0.25 * one_time) + in_kind_estimate
+
+        return {
+            "annual_cash": annual_cash,
+            "one_time": one_time,
+            "in_kind_estimate": in_kind_estimate,
+            "annualized_total": annualized_total,
+        }
+
+    def _scheme_weight(self, scheme: Dict[str, Any]) -> float:
+        """Weighted objective score used by optimizer."""
+        normalized = self._annualize_scheme_benefit(scheme)
+        eligibility_score = float(scheme.get("eligibility_score", 0) or 0)
+        priority_rank = int(scheme.get("priority_rank", 50) or 50)
+        priority_bonus = max(0, 100 - priority_rank) * 10
+        return normalized["annualized_total"] + (eligibility_score * 1000) + priority_bonus
+
+    def _effective_conflict_edges(
+        self,
+        scheme_map: Dict[str, Dict[str, Any]],
+        conflict_graph: Dict[str, Set[str]],
+    ) -> Set[Tuple[str, str]]:
+        """
+        Build effective conflict edges after member-overlap filtering.
+
+        A conflict is enforced only when the same member/household competes.
+        """
+        edges: Set[Tuple[str, str]] = set()
+        scheme_ids = set(scheme_map.keys())
+        for scheme_id_a in scheme_ids:
+            for scheme_id_b in conflict_graph.get(scheme_id_a, set()):
+                if scheme_id_b not in scheme_ids or scheme_id_a == scheme_id_b:
+                    continue
+                pair = tuple(sorted((scheme_id_a, scheme_id_b)))
+                if pair in edges:
+                    continue
+
+                members_a = self._get_qualifying_members(scheme_map[scheme_id_a])
+                members_b = self._get_qualifying_members(scheme_map[scheme_id_b])
+                if members_a & members_b:
+                    edges.add(pair)
+        return edges
+
+    def _connected_components(
+        self,
+        nodes: Set[str],
+        edges: Set[Tuple[str, str]]
+    ) -> List[Set[str]]:
+        """Get connected components for an undirected graph."""
+        adjacency: Dict[str, Set[str]] = {n: set() for n in nodes}
+        for a, b in edges:
+            adjacency[a].add(b)
+            adjacency[b].add(a)
+
+        seen: Set[str] = set()
+        components: List[Set[str]] = []
+        for node in nodes:
+            if node in seen:
+                continue
+            stack = [node]
+            component = set()
+            while stack:
+                cur = stack.pop()
+                if cur in seen:
+                    continue
+                seen.add(cur)
+                component.add(cur)
+                stack.extend(adjacency.get(cur, []))
+            components.append(component)
+        return components
+
+    def _is_independent_subset(
+        self,
+        subset: Set[str],
+        component_edges: Set[Tuple[str, str]]
+    ) -> bool:
+        for a, b in component_edges:
+            if a in subset and b in subset:
+                return False
+        return True
+
     def _resolve_conflicts(
         self,
         eligible_schemes: List[Dict[str, Any]],
@@ -193,89 +305,219 @@ class StackingAgent:
         """
         # Build scheme lookup
         scheme_map = {s.get("scheme_id"): s for s in eligible_schemes}
-        scheme_ids = set(scheme_map.keys())
+        scheme_ids = {sid for sid in scheme_map.keys() if sid}
+        effective_edges = self._effective_conflict_edges(scheme_map, conflict_graph)
+        removed_schemes: Dict[str, Dict[str, Any]] = {}
+        selected_ids: Set[str] = set()
 
-        # Track removed schemes and why
-        removed_schemes: Dict[str, Dict[str, Any]] = {}  # scheme_id -> resolution info
+        # Optimize each connected component independently.
+        components = self._connected_components(scheme_ids, effective_edges)
+        for component in components:
+            component_edges = {
+                edge for edge in effective_edges
+                if edge[0] in component and edge[1] in component
+            }
 
-        # Check each pair of schemes for conflicts
-        processed_pairs: Set[Tuple[str, str]] = set()
+            if not component_edges:
+                selected_ids.update(component)
+                continue
 
-        for scheme_id_a in scheme_ids:
-            conflicts = conflict_graph.get(scheme_id_a, set())
+            nodes = sorted(component)
+            best_subset: Set[str] = set()
+            best_score = -1.0
 
-            for scheme_id_b in conflicts:
-                # Skip if already processed or B not in eligible schemes
-                if scheme_id_b not in scheme_ids:
+            # Components are small in current catalog; brute force is safe.
+            for r in range(len(nodes) + 1):
+                for combo in combinations(nodes, r):
+                    subset = set(combo)
+                    if not self._is_independent_subset(subset, component_edges):
+                        continue
+                    score = sum(self._scheme_weight(scheme_map[sid]) for sid in subset)
+                    if score > best_score:
+                        best_score = score
+                        best_subset = subset
+
+            selected_ids.update(best_subset)
+
+            # Record dropped alternatives for visibility.
+            for sid in component:
+                if sid in best_subset:
                     continue
+                conflicting_kept = [
+                    other for other in best_subset
+                    if tuple(sorted((sid, other))) in component_edges
+                ]
+                kept_id = conflicting_kept[0] if conflicting_kept else None
+                kept_scheme = scheme_map.get(kept_id) if kept_id else {}
+                removed_schemes[sid] = {
+                    "removed_scheme_id": sid,
+                    "removed_scheme_name": scheme_map[sid].get("scheme_name", sid),
+                    "kept_scheme_id": kept_id,
+                    "kept_scheme_name": (kept_scheme or {}).get("scheme_name", kept_id),
+                    "reason": self._get_conflict_reason(sid, kept_id) if kept_id else "Optimization selected better bundle",
+                    "member_id": "household",
+                    "alternative_available": True,
+                }
 
-                pair = tuple(sorted([scheme_id_a, scheme_id_b]))
-                if pair in processed_pairs:
-                    continue
-                processed_pairs.add(pair)
-
-                # Skip if either scheme already removed
-                if scheme_id_a in removed_schemes or scheme_id_b in removed_schemes:
-                    continue
-
-                scheme_a = scheme_map[scheme_id_a]
-                scheme_b = scheme_map[scheme_id_b]
-
-                # Check if same member qualifies for both
-                members_a = self._get_qualifying_members(scheme_a)
-                members_b = self._get_qualifying_members(scheme_b)
-
-                # Find overlapping members
-                overlapping_members = members_a & members_b
-
-                if overlapping_members:
-                    # SAME member conflict - resolve by eligibility score
-                    score_a = scheme_a.get("eligibility_score", 0)
-                    score_b = scheme_b.get("eligibility_score", 0)
-
-                    # Determine winner (higher score wins, A wins ties)
-                    if score_a >= score_b:
-                        winner, loser = scheme_a, scheme_b
-                    else:
-                        winner, loser = scheme_b, scheme_a
-
-                    # Get conflict reason from stacking_map
-                    reason = self._get_conflict_reason(winner["scheme_id"], loser["scheme_id"])
-
-                    # Record the resolution for each overlapping member
-                    for member_id in overlapping_members:
-                        removed_schemes[loser["scheme_id"]] = {
-                            "removed_scheme_id": loser["scheme_id"],
-                            "removed_scheme_name": loser.get("scheme_name", loser["scheme_id"]),
-                            "kept_scheme_id": winner["scheme_id"],
-                            "kept_scheme_name": winner.get("scheme_name", winner["scheme_id"]),
-                            "reason": reason or f"Conflict resolved by eligibility score ({winner.get('eligibility_score', 0):.2f} > {loser.get('eligibility_score', 0):.2f})",
-                            "member_id": member_id if member_id != "__household__" else "household",
-                            "alternative_available": True
-                        }
-
-                    logger.info(
-                        f"Conflict resolved: Kept {winner['scheme_id']} "
-                        f"(score {score_a:.2f}) over {loser['scheme_id']} "
-                        f"(score {score_b:.2f}) for member(s) {overlapping_members}"
-                    )
-                else:
-                    # DIFFERENT members - no conflict, keep both
-                    logger.debug(
-                        f"No member overlap for {scheme_id_a} and {scheme_id_b}, "
-                        f"keeping both"
-                    )
-
-        # Build final schemes list (excluding removed ones)
-        final_schemes = [
-            s for s in eligible_schemes
-            if s.get("scheme_id") not in removed_schemes
-        ]
-
-        # Build conflicts_resolved list
+        final_schemes = [scheme_map[sid] for sid in selected_ids if sid in scheme_map]
+        final_schemes.sort(key=self._scheme_weight, reverse=True)
         conflicts_resolved = list(removed_schemes.values())
-
         return final_schemes, conflicts_resolved
+
+    def _apply_policy_caps(
+        self,
+        schemes: List[Dict[str, Any]]
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """
+        Enforce optional stacking policies like per-category caps.
+        """
+        policies = self.stacking_map.get("policies", [])
+        if not policies:
+            return schemes, []
+
+        kept = list(schemes)
+        removed: List[Dict[str, Any]] = []
+
+        # 1) exclusive_category from scheme metadata.
+        by_exclusive: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for scheme in kept:
+            category = (scheme.get("exclusive_category") or "").strip()
+            if category:
+                by_exclusive[category].append(scheme)
+        for ex_cat, items in by_exclusive.items():
+            if len(items) <= 1:
+                continue
+            items_sorted = sorted(items, key=self._scheme_weight, reverse=True)
+            winner = items_sorted[0]
+            for loser in items_sorted[1:]:
+                if loser in kept:
+                    kept.remove(loser)
+                    removed.append({
+                        "removed_scheme_id": loser.get("scheme_id"),
+                        "removed_scheme_name": loser.get("scheme_name", loser.get("scheme_id")),
+                        "kept_scheme_id": winner.get("scheme_id"),
+                        "kept_scheme_name": winner.get("scheme_name", winner.get("scheme_id")),
+                        "reason": f"Only one scheme allowed in exclusive category '{ex_cat}'",
+                        "member_id": "household",
+                        "alternative_available": True
+                    })
+
+        # 2) policy-driven caps from stacking_map.
+        for policy in policies:
+            ptype = (policy.get("type") or "").lower()
+            category = (policy.get("category") or "").lower()
+            if not ptype or not category:
+                continue
+
+            category_items = [s for s in kept if (s.get("category") or "").lower() == category]
+            if len(category_items) <= 1:
+                continue
+            category_items = sorted(category_items, key=self._scheme_weight, reverse=True)
+
+            if ptype == "category_max_count":
+                max_count = int(policy.get("max_count", 1))
+                keep_set = set(s.get("scheme_id") for s in category_items[:max_count])
+                leader = category_items[0]
+                for item in category_items:
+                    if item.get("scheme_id") in keep_set:
+                        continue
+                    kept.remove(item)
+                    removed.append({
+                        "removed_scheme_id": item.get("scheme_id"),
+                        "removed_scheme_name": item.get("scheme_name", item.get("scheme_id")),
+                        "kept_scheme_id": leader.get("scheme_id"),
+                        "kept_scheme_name": leader.get("scheme_name", leader.get("scheme_id")),
+                        "reason": f"Policy cap: max {max_count} scheme(s) in category '{category}'",
+                        "member_id": "household",
+                        "alternative_available": True
+                    })
+
+            if ptype == "category_max_annual_benefit":
+                max_annual = float(policy.get("max_annual_benefit", 0) or 0)
+                running = 0.0
+                leader = category_items[0]
+                for item in category_items:
+                    annual = self._annualize_scheme_benefit(item)["annual_cash"]
+                    if running + annual <= max_annual or running == 0:
+                        running += annual
+                        continue
+                    kept.remove(item)
+                    removed.append({
+                        "removed_scheme_id": item.get("scheme_id"),
+                        "removed_scheme_name": item.get("scheme_name", item.get("scheme_id")),
+                        "kept_scheme_id": leader.get("scheme_id"),
+                        "kept_scheme_name": leader.get("scheme_name", leader.get("scheme_id")),
+                        "reason": f"Policy cap: category '{category}' annual limit Rs {int(max_annual):,}",
+                        "member_id": "household",
+                        "alternative_available": True
+                    })
+
+        kept.sort(key=self._scheme_weight, reverse=True)
+        return kept, removed
+
+    def _build_benefit_breakdown(self, schemes: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Build normalized household benefit breakdown."""
+        annual_cash = 0.0
+        one_time = 0.0
+        in_kind = 0.0
+        per_scheme = []
+        for scheme in schemes:
+            normalized = self._annualize_scheme_benefit(scheme)
+            annual_cash += normalized["annual_cash"]
+            one_time += normalized["one_time"]
+            in_kind += normalized["in_kind_estimate"]
+            per_scheme.append({
+                "scheme_id": scheme.get("scheme_id"),
+                "scheme_name": scheme.get("scheme_name", scheme.get("scheme_id")),
+                **normalized,
+            })
+        return {
+            "annual_cash": int(annual_cash),
+            "one_time": int(one_time),
+            "in_kind_estimate": int(in_kind),
+            "normalized_total": int(annual_cash + (0.25 * one_time) + in_kind),
+            "per_scheme": per_scheme,
+        }
+
+    def _build_application_plan(self, schemes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Return prioritized apply order with destination and docs."""
+        category_priority = {
+            "health": 1,
+            "housing": 2,
+            "pension": 3,
+            "agriculture": 4,
+            "women": 5,
+            "education": 6,
+            "employment": 7,
+            "social_security": 8,
+        }
+        ordered = sorted(
+            schemes,
+            key=lambda s: (
+                category_priority.get((s.get("category") or "").lower(), 99),
+                -self._scheme_weight(s),
+            ),
+        )
+        plan = []
+        for index, scheme in enumerate(ordered, start=1):
+            app = scheme.get("application", {}) or {}
+            raw_docs = scheme.get("documents_required", []) or []
+            docs = []
+            for doc in raw_docs:
+                if isinstance(doc, str):
+                    docs.append(doc)
+                elif isinstance(doc, dict):
+                    docs.append(doc.get("name") or doc.get("doc_type"))
+            plan.append({
+                "priority": index,
+                "scheme_id": scheme.get("scheme_id"),
+                "scheme_name": scheme.get("scheme_name", scheme.get("scheme_id")),
+                "category": scheme.get("category"),
+                "visit_office": app.get("offline_office", "Nearest CSC / Panchayat office"),
+                "apply_online": app.get("portal"),
+                "required_documents": [d for d in docs if d],
+            })
+        return plan
 
     def _get_conflict_reason(self, scheme_a: str, scheme_b: str) -> Optional[str]:
         """Get conflict reason from stacking_map."""
@@ -495,27 +737,40 @@ class StackingAgent:
                 f"{len(conflicts_resolved)} conflicts resolved"
             )
 
-            # Step 4: Calculate total annual benefit
-            total_annual_benefit = self._calculate_total_annual_benefit(final_schemes)
+            # Step 4: Apply category/policy caps
+            capped_final_schemes, policy_removed = self._apply_policy_caps(final_schemes)
+            conflicts_resolved.extend(policy_removed)
 
-            # Step 5: Detect matching stacks
-            stacks_detected = self._detect_stacks(final_schemes, profile)
+            # Step 5: Calculate total annual benefit
+            total_annual_benefit = self._calculate_total_annual_benefit(capped_final_schemes)
+            benefit_breakdown = self._build_benefit_breakdown(capped_final_schemes)
+
+            # Step 6: Detect matching stacks
+            stacks_detected = self._detect_stacks(capped_final_schemes, profile)
+            application_plan = self._build_application_plan(capped_final_schemes)
 
             logger.info(
-                f"Stacking complete: {len(final_schemes)} schemes, "
+                f"Stacking complete: {len(capped_final_schemes)} schemes, "
                 f"Rs {total_annual_benefit:,} annual benefit, "
                 f"{len(stacks_detected)} stacks detected"
             )
 
             return AgentResponse.success(
                 data={
-                    "final_schemes": final_schemes,
+                    "final_schemes": capped_final_schemes,
                     "total_annual_benefit": total_annual_benefit,
                     "conflicts_resolved": conflicts_resolved,
-                    "stacks_detected": stacks_detected
+                    "stacks_detected": stacks_detected,
+                    "benefit_breakdown": benefit_breakdown,
+                    "application_plan": application_plan,
+                    "optimization_summary": {
+                        "optimized_for": "max_benefit_with_conflict_and_policy_constraints",
+                        "selected_count": len(capped_final_schemes),
+                        "dropped_count": len(conflicts_resolved),
+                    },
                 },
                 message=f"Processed {len(eligible_schemes)} schemes: "
-                        f"{len(final_schemes)} final, {len(conflicts_resolved)} conflicts resolved"
+                        f"{len(capped_final_schemes)} final, {len(conflicts_resolved)} conflicts resolved"
             )
 
         except Exception as e:

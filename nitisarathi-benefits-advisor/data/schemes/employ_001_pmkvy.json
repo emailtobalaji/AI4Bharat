@@ -1,0 +1,43 @@
+{
+  "scheme_id": "EMPLOY-001",
+  "name": "PMKVY",
+  "full_name": "Pradhan Mantri Kaushal Vikas Yojana",
+  "name_hi": "प्रधानमंत्री कौशल विकास योजना",
+  "category": "employment",
+  "ministry": "Ministry of Skill Development and Entrepreneurship",
+  "level": "central",
+  "benefit": {
+    "type": "in_kind",
+    "amount": 8000,
+    "frequency": "one-time",
+    "description": "Free skill training with assessment certification and placement support"
+  },
+  "eligibility": {
+    "hard_rules": [
+      {"field": "member.age", "operator": ">=", "value": 18},
+      {"field": "member.age", "operator": "<=", "value": 45},
+      {"field": "household.total_annual_income", "operator": "<=", "value": 600000}
+    ],
+    "soft_rules": [
+      {"field": "member.documents_held", "contains": "aadhaar", "weight": 1.0}
+    ],
+    "exclusions": []
+  },
+  "eligibility_code": "def check(member, household):\n    age_ok = 18 <= member['age'] <= 45\n    income_ok = household['total_annual_income'] <= 600000\n    has_aadhaar = 'aadhaar' in member.get('documents_held', [])\n    return age_ok and income_ok and has_aadhaar",
+  "documents_required": [
+    {"doc_type": "aadhaar", "mandatory": true, "description": "Aadhaar Card"},
+    {"doc_type": "bank_account", "mandatory": true, "description": "Bank Account Details"},
+    {"doc_type": "education_certificate", "mandatory": false, "description": "Education Qualification (if available)"}
+  ],
+  "application": {
+    "portal": "https://www.pmkvyofficial.org",
+    "offline_office": "Nearest PMKK Skill Center / District Skill Office",
+    "process": "Register for nearest training center, complete skill course, and certification assessment",
+    "deadline": null
+  },
+  "stacks_with": ["HEALTH-001", "SOCIAL-001", "SOCIAL-002"],
+  "conflicts_with": [],
+  "prerequisites": [],
+  "source_url": "https://www.myscheme.gov.in/schemes/pmkvy",
+  "last_updated": "2026-04-02"
+}

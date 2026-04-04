@@ -126,6 +126,9 @@ class EligibilityAgent:
                     "scheme_id": result.scheme_id,
                     "scheme_name": result.scheme_name,
                     "full_name": scheme.get("full_name", "") if scheme else "",
+                    "category": scheme.get("category", "") if scheme else "",
+                    "priority_rank": scheme.get("priority_rank", 50) if scheme else 50,
+                    "exclusive_category": scheme.get("exclusive_category") if scheme else None,
                     "eligibility_score": round(result.eligibility_score, 2),
                     "qualifying_members": result.qualifying_members,
                     "qualifying_member_names": result.qualifying_member_names,
@@ -160,19 +163,34 @@ class EligibilityAgent:
                         scheme["scheme_id"], ""
                     )
 
-            # Step 9: Calculate near-miss schemes for requested category
+            # Step 9: Calculate near-miss schemes (requested category first, then overall)
             near_miss_schemes = []
             req_category = requested_category or profile.get("requested_category")
-            if req_category and ineligible_results:
+            if ineligible_results:
                 for result in ineligible_results:
                     scheme = self._find_scheme(candidate_schemes, result.scheme_id)
-                    if scheme:
-                        near_miss = self._calculate_near_miss(scheme, result, req_category)
-                        if near_miss:
-                            near_miss_schemes.append(near_miss)
-                # Sort by near-miss score (highest first)
-                near_miss_schemes.sort(key=lambda x: x["near_miss_score"], reverse=True)
-                logger.info(f"Calculated {len(near_miss_schemes)} near-miss schemes for category: {req_category}")
+                    if not scheme:
+                        continue
+                    near_miss = self._calculate_near_miss(scheme, result, req_category)
+                    if near_miss:
+                        near_miss_schemes.append(near_miss)
+
+                # Sort by closeness first, then potential benefit.
+                near_miss_schemes.sort(
+                    key=lambda x: (x["near_miss_score"], x.get("benefit_amount", 0)),
+                    reverse=True
+                )
+                near_miss_schemes = near_miss_schemes[:8]
+                logger.info(
+                    f"Calculated {len(near_miss_schemes)} near-miss schemes"
+                    + (f" for requested category: {req_category}" if req_category else " across categories")
+                )
+
+            alternates = self._build_alternatives(
+                requested_category=req_category,
+                eligible_schemes=eligible_schemes,
+                near_miss_schemes=near_miss_schemes,
+            )
 
             # Clean up internal fields from output
             for scheme in eligible_schemes:
@@ -183,6 +201,7 @@ class EligibilityAgent:
                     "eligible_schemes": eligible_schemes,
                     "ineligible_schemes": ineligible_schemes,
                     "near_miss_schemes": near_miss_schemes,
+                    "alternate_schemes": alternates,
                     "missing_fields": prioritized_missing,
                     "evaluation_summary": {
                         "total_evaluated": len(candidate_schemes),
@@ -332,23 +351,22 @@ class EligibilityAgent:
         # Get scheme category
         scheme_category = scheme.get("category", "").lower()
 
-        # Only process if matches requested category (or no category filter)
-        if requested_category and scheme_category != requested_category:
-            return None
+        category_match = (not requested_category) or (scheme_category == requested_category)
 
         # Calculate how close (passed hard rules / total hard rules)
         passed = len(evaluation.passed_hard_rules)
         total = passed + len(evaluation.failed_hard_rules)
         near_miss_score = passed / total if total > 0 else 0
 
-        # Only include if reasonably close (>50% rules passed)
-        if near_miss_score < 0.5:
+        # Keep strict threshold for requested category, softer threshold for cross-category alternates.
+        threshold = 0.5 if category_match else 0.7
+        if near_miss_score < threshold:
             return None
 
         # Generate how-to-qualify guidance
         failed_rules = [self._rule_to_key(rule) for rule in evaluation.failed_hard_rules]
         how_to_qualify = self._generate_qualification_steps(scheme, failed_rules)
-        meaningful_steps = [s for s in how_to_qualify if s and "Contact your local CSC center" not in s]
+        meaningful_steps = [s for s in how_to_qualify if s and "Contact your nearest CSC center" not in s]
 
         # Do not surface near-miss when we have no specific actionable guidance
         if not meaningful_steps:
@@ -365,6 +383,16 @@ class EligibilityAgent:
         required_documents = [d for d in required_documents if d]
         application = scheme.get("application", {}) or {}
 
+        raw_benefit_amount = scheme.get("benefit_amount")
+        if raw_benefit_amount is None:
+            raw_benefit_amount = (scheme.get("benefit", {}) or {}).get("amount", 0)
+        try:
+            benefit_amount = float(raw_benefit_amount) if raw_benefit_amount is not None else 0.0
+        except (TypeError, ValueError):
+            benefit_amount = 0.0
+
+        lifecycle_note = self._build_lifecycle_note(evaluation)
+
         return {
             "scheme_id": scheme.get("scheme_id"),
             "scheme_name": scheme_name,
@@ -375,8 +403,70 @@ class EligibilityAgent:
             "required_documents": required_documents,
             "visit_office": application.get("offline_office", "Nearest CSC / Gram Panchayat office"),
             "apply_online": application.get("portal"),
-            "category": scheme_category
+            "category": scheme_category,
+            "benefit_amount": benefit_amount,
+            "category_match": category_match,
+            "lifecycle_note": lifecycle_note,
         }
+
+    def _build_lifecycle_note(self, evaluation: SchemeEvaluationResult) -> Optional[str]:
+        """Infer future-eligibility timeline from failed hard rules."""
+        for rule in evaluation.failed_hard_rules:
+            field = (rule.get("field") or "").lower()
+            operator = rule.get("operator")
+            value = rule.get("value")
+            if "age" in field and operator in {">=", ">"} and value is not None:
+                return f"May become eligible after meeting age threshold ({value}+ years)."
+            if "income" in field and operator in {"<=", "<"} and value is not None:
+                try:
+                    limit_text = f"Rs {int(float(value)):,}"
+                except (TypeError, ValueError):
+                    limit_text = str(value)
+                return f"Eligible once household income falls within scheme limit (up to {limit_text})."
+        return None
+
+    def _build_alternatives(
+        self,
+        requested_category: Optional[str],
+        eligible_schemes: List[Dict[str, Any]],
+        near_miss_schemes: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Build concise alternate recommendations for additional coverage."""
+        options: List[Dict[str, Any]] = []
+        requested_category = (requested_category or "").lower().strip()
+
+        # 1) Immediate alternates from already eligible schemes in requested category.
+        for scheme in eligible_schemes:
+            cat = (scheme.get("category") or "").lower()
+            if requested_category and cat != requested_category:
+                continue
+            options.append({
+                "type": "eligible_now",
+                "scheme_id": scheme.get("scheme_id"),
+                "scheme_name": scheme.get("scheme_name"),
+                "category": cat,
+                "message": "Already eligible and can be applied immediately.",
+            })
+
+        # 2) Near-miss alternates for expansion.
+        for nm in near_miss_schemes:
+            options.append({
+                "type": "near_miss",
+                "scheme_id": nm.get("scheme_id"),
+                "scheme_name": nm.get("scheme_name"),
+                "category": nm.get("category"),
+                "message": (nm.get("how_to_qualify") or ["Complete pending criteria"])[0],
+            })
+
+        # Deduplicate by scheme_id and keep top 6.
+        dedup: Dict[str, Dict[str, Any]] = {}
+        for opt in options:
+            sid = opt.get("scheme_id")
+            if sid and sid not in dedup:
+                dedup[sid] = opt
+
+        result = list(dedup.values())[:6]
+        return result
 
     def _rule_to_key(self, rule: Dict[str, Any]) -> str:
         """Convert a hard-rule dict to a stable key string for guidance mapping."""
@@ -442,4 +532,4 @@ class EligibilityAgent:
                 if generic_msg not in steps:
                     steps.append(generic_msg)
 
-        return steps if steps else ["Contact your local CSC center for guidance"]
+        return steps if steps else ["Contact your nearest CSC center for guidance"]

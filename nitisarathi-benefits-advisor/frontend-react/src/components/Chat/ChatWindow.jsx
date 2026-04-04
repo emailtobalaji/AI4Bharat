@@ -29,7 +29,7 @@ const welcomeMessages = {
   }
 }
 
-function ChatWindow({ messages, stage, progress, language, onQuickChipClick, isLoading, pendingFields }) {
+function ChatWindow({ messages, stage, progress, language, onQuickChipClick, isLoading, pendingFields, intakeProgress }) {
   const messagesEndRef = useRef(null)
   const texts = welcomeMessages[language] || welcomeMessages.en
 
@@ -39,12 +39,24 @@ function ChatWindow({ messages, stage, progress, language, onQuickChipClick, isL
 
   const showWelcome = messages.length === 0
 
+  const showNoMoreChip = !isLoading && pendingFields?.includes('other_members')
+  const showCorrectionChip = !isLoading && pendingFields?.includes('correction_confirm')
+  const showRelationshipChips = !isLoading && pendingFields?.includes('member_details')
+  const showHouseholdSkip = !isLoading && (
+    pendingFields?.includes('housing_type') || pendingFields?.includes('caste_category')
+  )
+
   return (
     <div className="flex-1 overflow-y-auto p-6">
       {/* Progress Indicator */}
       {!showWelcome && (
         <div className="mb-6">
           <ProgressIndicator stage={stage} progress={progress} />
+          {intakeProgress?.current_step && (
+            <p className="text-xs text-text-muted mt-2">
+              Step {intakeProgress.current_step}/{intakeProgress.total_steps}
+            </p>
+          )}
         </div>
       )}
 
@@ -87,13 +99,41 @@ function ChatWindow({ messages, stage, progress, language, onQuickChipClick, isL
         ))}
 
         {/* Quick Actions based on stage */}
-        {!isLoading && pendingFields?.includes('other_members') && (
+        {showNoMoreChip && (
           <div className="flex justify-center gap-3 mt-4">
             <QuickChip
               icon="✅"
               label="No more members"
               onClick={() => onQuickChipClick('no more')}
             />
+          </div>
+        )}
+        {showCorrectionChip && (
+          <div className="flex justify-center gap-3 mt-4">
+            <QuickChip icon="👍" label="Yes" onClick={() => onQuickChipClick('yes')} />
+            <QuickChip icon="✍️" label="No" onClick={() => onQuickChipClick('no')} />
+          </div>
+        )}
+        {showRelationshipChips && (
+          <div className="flex flex-wrap justify-center gap-3 mt-4">
+            {['wife', 'husband', 'son', 'daughter', 'mother', 'father'].map((rel) => (
+              <QuickChip
+                key={rel}
+                icon="👤"
+                label={rel}
+                onClick={() => onQuickChipClick(rel)}
+              />
+            ))}
+          </div>
+        )}
+        {showHouseholdSkip && (
+          <div className="flex justify-center gap-3 mt-4">
+            <QuickChip icon="⏭️" label="Skip" onClick={() => onQuickChipClick('skip')} />
+          </div>
+        )}
+        {!isLoading && pendingFields?.length > 0 && (
+          <div className="flex justify-center gap-3 mt-4">
+            <QuickChip icon="✏️" label="Edit last answer" onClick={() => onQuickChipClick('edit last answer')} />
           </div>
         )}
 

@@ -45,10 +45,14 @@ class SupervisorState(TypedDict):
 
     # Near-miss schemes (for guidance on how to qualify)
     near_miss_schemes: List[Dict[str, Any]]
+    alternate_schemes: List[Dict[str, Any]]
 
     # Stacking results
     conflicts_resolved: List[Dict[str, Any]]
     stacks_detected: List[Dict[str, Any]]
+    benefit_breakdown: Dict[str, Any]
+    application_plan: List[Dict[str, Any]]
+    optimization_summary: Dict[str, Any]
 
     # Document and explanation results
     documents_required: List[Dict[str, Any]]
@@ -60,6 +64,9 @@ class SupervisorState(TypedDict):
     language: str
     response: str
     next_question: Optional[str]
+    last_asked_question: Optional[str]
+    pending_fields: List[str]
+    intake_progress: Dict[str, Any]
 
     # Error handling
     retry_count: Dict[str, int]
@@ -86,8 +93,12 @@ def create_initial_state(session_id: str = None, language: str = "en") -> Superv
         final_schemes=[],
         total_benefit=0,
         near_miss_schemes=[],
+        alternate_schemes=[],
         conflicts_resolved=[],
         stacks_detected=[],
+        benefit_breakdown={},
+        application_plan=[],
+        optimization_summary={},
         documents_required=[],
         explanation=None,
         roadmap_steps=[],
@@ -95,6 +106,9 @@ def create_initial_state(session_id: str = None, language: str = "en") -> Superv
         language=language,
         response="",
         next_question=None,
+        last_asked_question=None,
+        pending_fields=[],
+        intake_progress={},
         retry_count={},
         error_message=None,
         conversation_history=[]
@@ -272,6 +286,22 @@ class Supervisor:
         retry_counts = state.get("retry_count", {})
         current_retry = retry_counts.get(f"intake_{intake_stage}", 0)
 
+        if user_message.lower().strip() in {"edit last answer", "edit", "change answer"}:
+            new_state = dict(state)
+            replay_question = state.get("last_asked_question") or state.get("next_question")
+            if not replay_question:
+                replay_question = self.intake_agent._question_for_stage(  # pylint: disable=protected-access
+                    IntakeStage(state.get("intake_stage", intake_stage)),
+                    state.get("language", language),
+                )
+            new_state["next_question"] = replay_question
+            new_state["pending_fields"] = state.get("pending_fields", [])
+            new_state["intake_progress"] = self._build_intake_progress(
+                state.get("intake_stage", intake_stage),
+                new_state["pending_fields"]
+            )
+            return SupervisorState(**new_state)
+
         # Process with intake agent
         response = self.intake_agent.process(
             user_message=user_message,
@@ -290,6 +320,11 @@ class Supervisor:
             new_state["intake_stage"] = IntakeStage.COMPLETE.value
             new_state["stage"] = Stage.SCHEME_RETRIEVAL.value
             new_state["next_question"] = None
+            new_state["pending_fields"] = []
+            new_state["intake_progress"] = self._build_intake_progress(
+                IntakeStage.COMPLETE.value,
+                []
+            )
             logger.info("Intake complete, advancing to scheme retrieval")
 
         elif response.status == AgentStatus.MISSING_INFO:
@@ -297,7 +332,12 @@ class Supervisor:
             new_state["profile"] = response.data.get("profile", profile)
             new_state["intake_stage"] = response.data.get("intake_stage", intake_stage)
             new_state["next_question"] = response.next_question
+            new_state["pending_fields"] = response.required_fields or []
             new_state["language"] = response.data.get("profile", {}).get("preferred_language", language)
+            new_state["intake_progress"] = self._build_intake_progress(
+                new_state["intake_stage"],
+                new_state["pending_fields"]
+            )
 
             # Update retry count if stage changed
             if response.data.get("retry_count"):
@@ -312,6 +352,25 @@ class Supervisor:
             logger.error(f"Intake error: {response.message}")
 
         return SupervisorState(**new_state)
+
+    def _build_intake_progress(self, intake_stage: str, pending_fields: List[str]) -> Dict[str, Any]:
+        """Build user-facing intake progress metadata for frontend chips/progress."""
+        stage_order = {
+            IntakeStage.LANGUAGE.value: 1,
+            IntakeStage.LOCATION.value: 2,
+            IntakeStage.PRIMARY_MEMBER.value: 3,
+            IntakeStage.OTHER_MEMBERS.value: 4,
+            IntakeStage.HOUSEHOLD.value: 5,
+            IntakeStage.COMPLETE.value: 6,
+        }
+        current_step = stage_order.get(intake_stage, 1)
+        total_steps = 6
+        return {
+            "current_step": current_step,
+            "total_steps": total_steps,
+            "intake_stage": intake_stage,
+            "pending_fields": pending_fields or [],
+        }
 
     def _scheme_retrieval_node(self, state: SupervisorState) -> SupervisorState:
         """
@@ -372,10 +431,12 @@ class Supervisor:
                 eligible_schemes = response.data.get("eligible_schemes", [])
                 ineligible_schemes = response.data.get("ineligible_schemes", [])
                 near_miss_schemes = response.data.get("near_miss_schemes", [])
+                alternate_schemes = response.data.get("alternate_schemes", [])
                 missing_fields = response.data.get("missing_fields", [])
 
                 new_state["eligible_schemes"] = eligible_schemes
                 new_state["near_miss_schemes"] = near_miss_schemes
+                new_state["alternate_schemes"] = alternate_schemes
                 new_state["stage"] = Stage.STACKING.value
 
                 logger.info(
@@ -404,6 +465,7 @@ class Supervisor:
                 # Some fields missing but we can still proceed
                 new_state["eligible_schemes"] = response.data.get("eligible_schemes", [])
                 new_state["near_miss_schemes"] = response.data.get("near_miss_schemes", [])
+                new_state["alternate_schemes"] = response.data.get("alternate_schemes", [])
                 new_state["stage"] = Stage.STACKING.value
                 logger.warning(f"Eligibility has missing fields: {response.data.get('missing_fields', [])}")
 
@@ -449,6 +511,9 @@ class Supervisor:
                 new_state["total_benefit"] = data.get("total_annual_benefit", 0)
                 new_state["conflicts_resolved"] = data.get("conflicts_resolved", [])
                 new_state["stacks_detected"] = data.get("stacks_detected", [])
+                new_state["benefit_breakdown"] = data.get("benefit_breakdown", {})
+                new_state["application_plan"] = data.get("application_plan", [])
+                new_state["optimization_summary"] = data.get("optimization_summary", {})
                 new_state["stage"] = Stage.DOCUMENT.value
 
                 logger.info(
@@ -560,6 +625,9 @@ class Supervisor:
             conflicts_resolved = state.get("conflicts_resolved", [])
             stacks_detected = state.get("stacks_detected", [])
             near_miss_schemes = state.get("near_miss_schemes", [])
+            application_plan = state.get("application_plan", [])
+            optimization_summary = state.get("optimization_summary", {})
+            benefit_breakdown = state.get("benefit_breakdown", {})
 
             # Use ExplanationAgent to generate explanation
             response = self.explanation_agent.process(
@@ -569,7 +637,10 @@ class Supervisor:
                 documents_required=documents_required,
                 conflicts_resolved=conflicts_resolved,
                 stacks_detected=stacks_detected,
-                near_miss_schemes=near_miss_schemes
+                near_miss_schemes=near_miss_schemes,
+                application_plan=application_plan,
+                optimization_summary=optimization_summary,
+                benefit_breakdown=benefit_breakdown,
             )
 
             if response.status == AgentStatus.SUCCESS:
@@ -604,6 +675,7 @@ class Supervisor:
         user_message = state.get("user_message", "").lower().strip()
         final_schemes = state.get("final_schemes", [])
         near_miss_schemes = state.get("near_miss_schemes", [])
+        alternate_schemes = state.get("alternate_schemes", [])
         stacks_detected = state.get("stacks_detected", [])
         language = state.get("language", "en")
 
@@ -663,6 +735,9 @@ class Supervisor:
                 lines.append(f"- {name}: {steps[0]}")
             if len(lines) == 1:
                 lines.append("- Your currently actionable schemes are already matched. Visit CSC/Panchayat for document verification to unlock more.")
+            for alt in (alternate_schemes or [])[:3]:
+                if alt.get("scheme_name") and alt.get("message"):
+                    lines.append(f"- {alt['scheme_name']}: {alt['message']}")
             return "\n".join(lines)
 
         if not is_scheme_query or not final_schemes:
@@ -735,6 +810,8 @@ class Supervisor:
         if stage == Stage.INTAKE.value:
             # Return the next question
             new_state["response"] = state.get("next_question", "")
+            if new_state.get("response"):
+                new_state["last_asked_question"] = new_state["response"]
 
         elif stage == Stage.COMPLETE.value:
             # Return the final explanation
@@ -824,6 +901,11 @@ class Supervisor:
         result["progress"] = progress_map.get(stage, 0)
         if "pending_fields" not in result:
             result["pending_fields"] = []
+        if "intake_progress" not in result:
+            result["intake_progress"] = self._build_intake_progress(
+                result.get("intake_stage", IntakeStage.LANGUAGE.value),
+                result.get("pending_fields", [])
+            )
 
         # Save state
         if self.session_store:
@@ -838,6 +920,7 @@ class Supervisor:
             "stage": result.get("stage"),
             "progress": result.get("progress", 0),
             "pending_fields": result.get("pending_fields", []),
+            "intake_progress": result.get("intake_progress", {}),
             "intake_stage": result.get("intake_stage"),
             "profile": result.get("profile"),
             "final_schemes": result.get("final_schemes"),
@@ -847,6 +930,10 @@ class Supervisor:
             "conflicts_resolved": result.get("conflicts_resolved"),
             "stacks_detected": result.get("stacks_detected"),
             "near_miss_schemes": result.get("near_miss_schemes"),
+            "alternate_schemes": result.get("alternate_schemes"),
+            "benefit_breakdown": result.get("benefit_breakdown"),
+            "application_plan": result.get("application_plan"),
+            "optimization_summary": result.get("optimization_summary"),
             "explanation": result.get("explanation"),
         }
 

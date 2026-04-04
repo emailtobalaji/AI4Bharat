@@ -151,6 +151,21 @@ INTAKE_QUESTIONS = {
         "hi": "Aapke paas kaun sa ration card hai? (BPL, APL, Antyodaya, ya nahi hai)",
         "mr": "Tumchyakade kontha ration card aahe? (BPL, APL, Antyodaya, ki nahiye)"
     },
+    "HOUSEHOLD_HOUSING_ONLY": {
+        "en": "What type of house do you live in? (kutcha / semi-pucca / pucca / homeless)",
+        "hi": "Aap kis type ke ghar mein rehte hain? (kutcha / semi-pucca / pucca / homeless)",
+        "mr": "Tumhi konthya prakarachya gharat rahta? (kutcha / semi-pucca / pucca / homeless)"
+    },
+    "HOUSEHOLD_CASTE_ONLY": {
+        "en": "What is your caste category? (SC / ST / OBC / General). You can also say 'skip'.",
+        "hi": "Aapki caste category kya hai? (SC / ST / OBC / General). Aap 'skip' bhi bol sakte hain.",
+        "mr": "Tumcha jat varg kay aahe? (SC / ST / OBC / General). Tumhi 'skip' suddha mhanu shakta."
+    },
+    "CORRECTION_CONFIRM_RELATIONSHIP": {
+        "en": "Did you mean '{suggestion}' for {name}? (yes/no)",
+        "hi": "Kya aap {name} ke liye '{suggestion}' kehna chahte the? (haan/nahin)",
+        "mr": "Tumhala {name} sathi '{suggestion}' mhanaycha hota ka? (ho/nahi)"
+    },
     "CONFIRMATION": {
         "en": "Thank you! Let me confirm: You are from {district}, {state}. Your family has {member_count} members. Your yearly income is around Rs. {income}. Is this correct?",
         "hi": "Dhanyavaad! Main confirm kar leta hoon: Aap {district}, {state} se hain. Aapke parivar mein {member_count} log hain. Saalana kamai lagbhag Rs. {income} hai. Kya yeh sahi hai?",

@@ -56,7 +56,7 @@ class ExplanationAgent:
             scheme_name = nm.get("scheme_name")
             if not scheme_name:
                 continue
-            steps = [s for s in (nm.get("how_to_qualify") or []) if s and "Contact your local CSC center" not in s]
+            steps = [s for s in (nm.get("how_to_qualify") or []) if s and "Contact your nearest CSC center" not in s]
             if not steps:
                 continue
             cleaned = dict(nm)
@@ -72,6 +72,8 @@ class ExplanationAgent:
         conflicts_resolved: List[Dict[str, Any]],
         stacks_detected: List[Dict[str, Any]],
         near_miss_schemes: List[Dict[str, Any]] = None,
+        optimization_summary: Optional[Dict[str, Any]] = None,
+        benefit_breakdown: Optional[Dict[str, Any]] = None,
         language: str = "hi"
     ) -> str:
         """
@@ -121,7 +123,7 @@ class ExplanationAgent:
 
                 # Build application details
                 app_info = scheme.get("application", {})
-                offline_office = app_info.get("offline_office", "CSC Center or local Panchayat office")
+                offline_office = app_info.get("offline_office", "CSC Center or Panchayat office")
                 portal = app_info.get("portal", "")
                 app_detail = f"- {short_name}: Apply at {offline_office}"
                 if portal:
@@ -169,6 +171,19 @@ class ExplanationAgent:
                     guidance = "; ".join(nm.get("how_to_qualify", [])[:2])
                     near_miss_text += f"- {nm['scheme_name']}: {guidance}\n"
 
+            optimization_text = ""
+            if optimization_summary:
+                optimization_text += (
+                    "\n\nOPTIMIZATION SUMMARY:\n"
+                    f"- Selected schemes: {optimization_summary.get('selected_count', 0)}\n"
+                    f"- Dropped alternatives: {optimization_summary.get('dropped_count', 0)}\n"
+                )
+            if benefit_breakdown:
+                optimization_text += (
+                    f"- Annual cash benefit: Rs. {int(benefit_breakdown.get('annual_cash', 0)):,}\n"
+                    f"- One-time benefit: Rs. {int(benefit_breakdown.get('one_time', 0)):,}\n"
+                )
+
             prompt = f"""Generate a warm, personalized eligibility summary for {head_name} ji's family.
 
 Location: {district}, {state}
@@ -179,6 +194,7 @@ Eligible Schemes:
 {schemes_text}
 {conflict_text}
 {stack_text}
+{optimization_text}
 
 SCHEME APPLICATION DETAILS:
 {scheme_app_text}
@@ -200,7 +216,7 @@ Format (in user's preferred language):
    - One-line description
 
 4. WHAT TO DO NEXT section - This is CRITICAL. Generate specific, actionable steps:
-   a) "Visit the nearest Common Service Centre (CSC) or local Panchayat office"
+   a) "Visit the nearest Common Service Centre (CSC) or Panchayat office"
    b) "Bring these documents: Aadhaar card, ration card, bank passbook, family details"
    c) For each scheme, specify:
       - Scheme name
@@ -269,7 +285,8 @@ Keep it 250-350 words, warm, clear, and highly actionable."""
         self,
         final_schemes: List[Dict[str, Any]],
         documents_required: List[Dict[str, Any]],
-        profile: Dict[str, Any]
+        profile: Dict[str, Any],
+        application_plan: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Generate step-by-step roadmap for applications.
@@ -302,6 +319,7 @@ Keep it 250-350 words, warm, clear, and highly actionable."""
             step_num += 1
 
         # Steps for each scheme application
+        plan_by_scheme = {p.get("scheme_id"): p for p in (application_plan or [])}
         for scheme in final_schemes:
             scheme_id = scheme.get("scheme_id", "")
             scheme_name = scheme.get("scheme_name", scheme_id)
@@ -311,6 +329,7 @@ Keep it 250-350 words, warm, clear, and highly actionable."""
 
             # Determine applicant
             applicant = qualifying_members[0] if qualifying_members else "Head of Household"
+            plan = plan_by_scheme.get(scheme_id, {})
 
             steps.append({
                 "step_number": step_num,
@@ -323,6 +342,9 @@ Keep it 250-350 words, warm, clear, and highly actionable."""
                 "benefit_frequency": benefit_frequency,
                 "applicant": applicant,
                 "application_mode": "Online/CSC Center",
+                "visit_office": plan.get("visit_office", "Nearest CSC / Panchayat office"),
+                "apply_online": plan.get("apply_online"),
+                "required_documents": plan.get("required_documents", []),
                 "estimated_days": DEFAULT_ESTIMATES["application_submission"],
                 "status": "pending",
                 "action_type": "application"
@@ -406,7 +428,10 @@ Keep it 250-350 words, warm, clear, and highly actionable."""
         documents_required: List[Dict[str, Any]] = None,
         conflicts_resolved: List[Dict[str, Any]] = None,
         stacks_detected: List[Dict[str, Any]] = None,
-        near_miss_schemes: List[Dict[str, Any]] = None
+        near_miss_schemes: List[Dict[str, Any]] = None,
+        application_plan: List[Dict[str, Any]] = None,
+        optimization_summary: Dict[str, Any] = None,
+        benefit_breakdown: Dict[str, Any] = None
     ) -> AgentResponse:
         """
         Generate explanation, roadmap, and benefit card.
@@ -470,6 +495,8 @@ Keep it 250-350 words, warm, clear, and highly actionable."""
                 conflicts_resolved=conflicts_resolved,
                 stacks_detected=stacks_detected,
                 near_miss_schemes=near_miss_schemes,
+                optimization_summary=optimization_summary,
+                benefit_breakdown=benefit_breakdown,
                 language=language
             )
 
@@ -477,7 +504,8 @@ Keep it 250-350 words, warm, clear, and highly actionable."""
             roadmap_steps = self._generate_roadmap_steps(
                 final_schemes=final_schemes,
                 documents_required=documents_required,
-                profile=profile
+                profile=profile,
+                application_plan=application_plan,
             )
 
             # Step 3: Generate benefit card
@@ -502,6 +530,9 @@ Keep it 250-350 words, warm, clear, and highly actionable."""
                     "roadmap_steps": roadmap_steps,
                     "benefit_card": benefit_card,
                     "total_estimated_days": total_days,
+                    "application_plan": application_plan or [],
+                    "optimization_summary": optimization_summary or {},
+                    "benefit_breakdown": benefit_breakdown or {},
                     "language": language
                 },
                 message=f"Generated explanation for {len(final_schemes)} schemes"

@@ -16,7 +16,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
-  // Initialize auth state from localStorage
+  // Initialize auth state from browser storage
   useEffect(() => {
     const initAuth = async () => {
       const token = localStorage.getItem(TOKEN_KEY)
@@ -142,7 +142,7 @@ export function AuthProvider({ children }) {
     } catch (err) {
       // Ignore logout errors
     } finally {
-      // Clear local state regardless
+      // Clear client-side state regardless
       localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem(USER_KEY)
       delete api.defaults.headers.common['Authorization']

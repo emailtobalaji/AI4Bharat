@@ -81,6 +81,30 @@
       "prerequisite_docs": ["ration_card", "aadhaar"],
       "combined_benefit": "Rs 1.2-1.3L housing + free LPG + Rs 5L health",
       "target_profile": "BPL rural family without pucca house"
+    },
+    {
+      "stack_id": "STACK-GENERAL-SOCIAL",
+      "name": "General Social Security Bundle",
+      "name_hi": "सामान्य सामाजिक सुरक्षा बंडल",
+      "description": "Health and insurance safety net for general households",
+      "schemes": ["HEALTH-001", "SOCIAL-001", "SOCIAL-002"],
+      "prerequisite_docs": ["aadhaar", "bank_account"],
+      "combined_benefit": "Rs 5L health cover + accident/life insurance coverage",
+      "target_profile": "Any eligible family with Aadhaar and bank linkage"
+    }
+  ],
+  "policies": [
+    {
+      "type": "category_max_count",
+      "category": "pension",
+      "max_count": 1,
+      "reason": "Avoid duplicate pension overlaps for the same household"
+    },
+    {
+      "type": "category_max_count",
+      "category": "housing",
+      "max_count": 1,
+      "reason": "Only one housing subsidy should be active at a time"
     }
   ],
   "conflicts": [

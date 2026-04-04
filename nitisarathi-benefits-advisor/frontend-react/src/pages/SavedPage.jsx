@@ -1,9 +1,24 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Bookmark, Clock, FileText, Download } from 'lucide-react'
+import { listSessions } from '../services/api'
 
 function SavedPage() {
   const [savedSchemes] = useState([])
-  const [recentSessions] = useState([])
+  const [recentSessions, setRecentSessions] = useState([])
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    ;(async () => {
+      try {
+        const rows = await listSessions(20)
+        setRecentSessions(rows || [])
+      } catch (err) {
+        console.error('Failed to load sessions:', err)
+        setRecentSessions([])
+      }
+    })()
+  }, [])
 
   return (
     <div className="p-6">
@@ -34,7 +49,7 @@ function SavedPage() {
             <div className="space-y-3">
               {recentSessions.map((session) => (
                 <div
-                  key={session.id}
+                  key={session.session_id}
                   className="bg-white rounded-xl shadow-card p-4 flex items-center justify-between"
                 >
                   <div className="flex items-center gap-4">
@@ -43,12 +58,16 @@ function SavedPage() {
                     </div>
                     <div>
                       <p className="font-medium text-text-dark">{session.title}</p>
-                      <p className="text-sm text-text-muted">{session.date}</p>
+                      <p className="text-sm text-text-muted">{session.updated_at}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="badge-green">{session.eligibleCount} eligible</span>
-                    <button className="btn-ghost p-2">
+                    <span className="badge-green">{session.eligible_count || 0} eligible</span>
+                    <button
+                      className="btn-ghost p-2"
+                      onClick={() => navigate(`/?session_id=${session.session_id}`)}
+                      title="Resume conversation"
+                    >
                       <Download size={18} />
                     </button>
                   </div>

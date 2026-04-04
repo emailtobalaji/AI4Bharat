@@ -2,9 +2,9 @@ import { useState, useEffect, useRef } from 'react'
 import ChatWindow from '../components/Chat/ChatWindow'
 import ChatInput from '../components/Chat/ChatInput'
 import ResultsDashboard from '../components/Results/ResultsDashboard'
-import { sendMessage, getPipelineResults } from '../services/api'
+import { sendMessage, getPipelineResults, getSession } from '../services/api'
 
-function ChatPage({ session, sessionLoading, language, onSessionUpdate }) {
+function ChatPage({ session, sessionLoading, language, onSessionUpdate, onStartNewSession }) {
   const [messages, setMessages] = useState([])
   const [stage, setStage] = useState('INTAKE')
   const [progress, setProgress] = useState(0)
@@ -12,6 +12,7 @@ function ChatPage({ session, sessionLoading, language, onSessionUpdate }) {
   const [results, setResults] = useState(null)
   const [isComplete, setIsComplete] = useState(false)
   const [pendingFields, setPendingFields] = useState([])
+  const [intakeProgress, setIntakeProgress] = useState(null)
   const isLoadingRef = useRef(false)
 
   useEffect(() => {
@@ -19,12 +20,29 @@ function ChatPage({ session, sessionLoading, language, onSessionUpdate }) {
       setMessages(session.messages || [])
       setStage(session.stage || 'INTAKE')
       setIsComplete(session.is_complete || false)
+      setIntakeProgress(session.intake_progress || null)
 
       if (session.is_complete && session.session_id) {
         loadResults(session.session_id)
       }
     }
   }, [session])
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const requestedSessionId = params.get('session_id')
+    if (!requestedSessionId || !onSessionUpdate) return
+    if (session?.session_id === requestedSessionId) return
+
+    ;(async () => {
+      try {
+        const loaded = await getSession(requestedSessionId)
+        onSessionUpdate(loaded)
+      } catch (err) {
+        console.error('Failed to load requested session:', err)
+      }
+    })()
+  }, [session?.session_id, onSessionUpdate])
 
   const loadResults = async (sessionId) => {
     try {
@@ -70,6 +88,9 @@ function ChatPage({ session, sessionLoading, language, onSessionUpdate }) {
       // Track pending fields (for UI hints)
       if (response.pending_fields) {
         setPendingFields(response.pending_fields)
+      }
+      if (response.intake_progress) {
+        setIntakeProgress(response.intake_progress)
       }
 
       // Check if complete - handle both old and new response format
@@ -139,6 +160,10 @@ function ChatPage({ session, sessionLoading, language, onSessionUpdate }) {
     setIsComplete(false)
     setResults(null)
     setPendingFields([])
+    setIntakeProgress(null)
+    if (onStartNewSession) {
+      onStartNewSession()
+    }
   }
 
   return (
@@ -159,6 +184,7 @@ function ChatPage({ session, sessionLoading, language, onSessionUpdate }) {
             onQuickChipClick={handleQuickChipClick}
             isLoading={isLoading}
             pendingFields={pendingFields}
+            intakeProgress={intakeProgress}
           />
           <ChatInput
             onSend={handleSendMessage}

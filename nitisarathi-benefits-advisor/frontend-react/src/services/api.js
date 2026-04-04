@@ -43,6 +43,11 @@ export async function getSession(sessionId) {
   return response.data
 }
 
+export async function listSessions(limit = 20) {
+  const response = await api.get('/chat/sessions', { params: { limit } })
+  return response.data
+}
+
 export async function deleteSession(sessionId) {
   const response = await api.delete(`/chat/session/${sessionId}`)
   return response.data
@@ -83,11 +88,16 @@ export async function sendMessage(sessionId, message, language = 'hi', isVoice =
     progress: data.progress || 0,
     is_complete: data.is_complete || data.status === 'COMPLETE',
     pending_fields: data.pending_fields || [],
+    intake_progress: data.intake_progress || data.metadata?.intake_progress || null,
     final_schemes: data.final_schemes || null,
     total_benefit: data.total_benefit || null,
     documents_required: data.documents_required || null,
     roadmap_steps: data.roadmap_steps || null,
     near_miss_schemes: data.near_miss_schemes || null,
+    alternate_schemes: data.alternate_schemes || null,
+    benefit_breakdown: data.benefit_breakdown || null,
+    application_plan: data.application_plan || null,
+    optimization_summary: data.optimization_summary || null,
     metadata: data.metadata || {}
   }
 }
@@ -184,6 +194,10 @@ export async function getPipelineResults(sessionId) {
         documents_required: session.results?.documents_required || [],
         roadmap_steps: session.results?.roadmap_steps || [],
         near_miss_schemes: session.results?.near_miss_schemes || [],
+        alternate_schemes: session.results?.alternate_schemes || [],
+        benefit_breakdown: session.results?.benefit_breakdown || {},
+        application_plan: session.results?.application_plan || [],
+        optimization_summary: session.results?.optimization_summary || {},
         explanation: session.results?.explanation || '',
         profile: session.profile
       }
